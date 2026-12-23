@@ -2,6 +2,8 @@
 
 A MindNode-inspired visual mind mapping plugin for Obsidian built on clean, portable Markdown files.
 
+[![Buy me a coffee](assets/buy-me-a-coffee.svg)](https://buymeacoffee.com/stevesorensen)
+
 ## Features
 
 - **Hybrid Markdown Format**: Keeps your notes 100% readable Markdown (YAML frontmatter, headings, bullets, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes) while storing visual overrides (shapes, colors, manual drag offsets, layout, theme, and cross-connections) in a hidden `%% pure-node-data %%` Obsidian comment block.

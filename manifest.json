@@ -6,5 +6,6 @@
   "description": "A MindNode-inspired visual mind mapping plugin built on clean, portable Markdown files with freeform node dragging, node shapes, tapered branches, cross-connections, Focus Mode, and live Outline sync.",
   "author": "Steve Sorensen",
   "authorUrl": "https://github.com/SteveSorensen",
+  "fundingUrl": "https://buymeacoffee.com/stevesorensen",
   "isDesktopOnly": false
 }
