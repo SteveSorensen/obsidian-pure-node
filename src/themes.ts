@@ -25,7 +25,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: "Rainbow",
     light: {
       canvasBg: "#fbfbfa",
-      canvasDot: "rgba(0, 0, 0, 0.08)",
+      canvasDot: "rgba(0, 0, 0, 0.24)",
       rootFill: "#1e293b",
       rootBorder: "#0f172a",
       rootText: "#ffffff",
@@ -44,7 +44,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
     dark: {
       canvasBg: "#15171c",
-      canvasDot: "rgba(255, 255, 255, 0.07)",
+      canvasDot: "rgba(255, 255, 255, 0.22)",
       rootFill: "#334155",
       rootBorder: "#64748b",
       rootText: "#f8fafc",
@@ -67,7 +67,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: "Nordic Slate",
     light: {
       canvasBg: "#f5f7fa",
-      canvasDot: "rgba(30, 41, 59, 0.08)",
+      canvasDot: "rgba(30, 41, 59, 0.24)",
       rootFill: "#2e3440",
       rootBorder: "#2e3440",
       rootText: "#eceff4",
@@ -86,7 +86,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
     dark: {
       canvasBg: "#1c2026",
-      canvasDot: "rgba(236, 239, 244, 0.06)",
+      canvasDot: "rgba(236, 239, 244, 0.20)",
       rootFill: "#3b4252",
       rootBorder: "#88c0d0",
       rootText: "#eceff4",
@@ -109,7 +109,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: "Earth",
     light: {
       canvasBg: "#faf6f0",
-      canvasDot: "rgba(92, 64, 51, 0.09)",
+      canvasDot: "rgba(92, 64, 51, 0.25)",
       rootFill: "#4a3728",
       rootBorder: "#3b2a1e",
       rootText: "#fdf8f2",
@@ -128,7 +128,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
     dark: {
       canvasBg: "#1b1714",
-      canvasDot: "rgba(250, 240, 230, 0.07)",
+      canvasDot: "rgba(250, 240, 230, 0.22)",
       rootFill: "#4a382b",
       rootBorder: "#d99b66",
       rootText: "#fdf6ee",
@@ -151,7 +151,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: "Ocean",
     light: {
       canvasBg: "#f2f8fb",
-      canvasDot: "rgba(14, 116, 144, 0.09)",
+      canvasDot: "rgba(14, 116, 144, 0.25)",
       rootFill: "#0f4c5c",
       rootBorder: "#0b3945",
       rootText: "#ffffff",
@@ -170,7 +170,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
     dark: {
       canvasBg: "#0f1923",
-      canvasDot: "rgba(125, 211, 252, 0.07)",
+      canvasDot: "rgba(125, 211, 252, 0.22)",
       rootFill: "#164e63",
       rootBorder: "#38bdf8",
       rootText: "#f0f9ff",
@@ -193,7 +193,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     name: "Monochrome Ink",
     light: {
       canvasBg: "#ffffff",
-      canvasDot: "rgba(0, 0, 0, 0.09)",
+      canvasDot: "rgba(0, 0, 0, 0.24)",
       rootFill: "#111111",
       rootBorder: "#111111",
       rootText: "#ffffff",
@@ -211,7 +211,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
     dark: {
       canvasBg: "#121214",
-      canvasDot: "rgba(255, 255, 255, 0.08)",
+      canvasDot: "rgba(255, 255, 255, 0.22)",
       rootFill: "#f4f4f5",
       rootBorder: "#ffffff",
       rootText: "#111111",

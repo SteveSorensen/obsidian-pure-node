@@ -142,8 +142,7 @@ export interface PureNodeSettings {
   defaultLineStyle: BranchLineStyle;
   showBackgroundDots: boolean;
   autoOpenPureNode: boolean;
-  autoOpenMarkMind: boolean;
-  showHeaderSwitchButton: boolean;
+  mindMapsFolder: string;
   showOutlineByDefault: boolean;
   showInspectorByDefault: boolean;
   aiProvider: AiProvider;
@@ -158,8 +157,7 @@ export const DEFAULT_SETTINGS: PureNodeSettings = {
   defaultLineStyle: "tapered",
   showBackgroundDots: true,
   autoOpenPureNode: true,
-  autoOpenMarkMind: true,
-  showHeaderSwitchButton: true,
+  mindMapsFolder: "",
   showOutlineByDefault: false,
   showInspectorByDefault: true,
   aiProvider: "gemini",

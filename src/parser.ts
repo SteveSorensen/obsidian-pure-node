@@ -457,20 +457,41 @@ export function ensurePureNodeFrontmatter(rawContent: string): string {
 }
 
 /**
- * Checks whether a note's YAML frontmatter opts into Pure Node view.
+ * Normalizes a vault folder path by trimming whitespace and leading/trailing slashes.
+ */
+export function normalizeFolderPath(folderPath: string): string {
+  return folderPath.trim().replace(/^\/+|\/+$/g, "");
+}
+
+/**
+ * Checks whether a Markdown file resides inside the configured Mind Maps folder
+ * (including any nested subfolders).
+ */
+export function isFileInMindMapsFolder(
+  filePath: string,
+  mindMapsFolder: string
+): boolean {
+  const folder = normalizeFolderPath(mindMapsFolder);
+  if (!folder) return false;
+  const normalizedFile = filePath.replace(/^\/+/, "");
+  return normalizedFile.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
+}
+
+/**
+ * Checks whether a note should automatically open in Pure Node view based on
+ * the configured Mind Maps folder or its YAML frontmatter.
  */
 export function shouldAutoOpenAsPureNode(
   frontmatter: Record<string, unknown> | undefined,
-  settings: PureNodeSettings
+  settings: PureNodeSettings,
+  filePath?: string
 ): boolean {
-  if (!frontmatter) return false;
-  if (settings.autoOpenPureNode) {
-    const pn = frontmatter["pure-node"];
-    if (pn === true || pn === "true" || pn === "basic") return true;
+  if (filePath && isFileInMindMapsFolder(filePath, settings.mindMapsFolder)) {
+    return true;
   }
-  if (settings.autoOpenMarkMind) {
-    const mm = frontmatter["mindmap-plugin"];
-    if (mm === "basic" || mm === "rich" || mm === true) return true;
+  if (settings.autoOpenPureNode && frontmatter) {
+    const pn = frontmatter["pure-node"];
+    if (pn === true || pn === "true") return true;
   }
   return false;
 }

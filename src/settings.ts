@@ -1,9 +1,49 @@
-import { App, DropdownComponent, Notice, PluginSettingTab, Setting } from "obsidian";
+import { AbstractInputSuggest, App, DropdownComponent, Notice, PluginSettingTab, Setting, TFolder } from "obsidian";
 import type PureNodePlugin from "./main";
 import { AiProvider, BranchLineStyle, DEFAULT_AI_MODELS, LayoutMode, NodeShape, ThemeId } from "./types";
+import { normalizeFolderPath } from "./parser";
 import { THEMES } from "./themes";
 import { NODE_SHAPES } from "./shapes";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
+
+class FolderSuggest extends AbstractInputSuggest<TFolder> {
+  private inputEl: HTMLInputElement;
+  private onSelectFolder: (folderPath: string) => void;
+
+  constructor(
+    app: App,
+    inputEl: HTMLInputElement,
+    onSelectFolder: (folderPath: string) => void
+  ) {
+    super(app, inputEl);
+    this.inputEl = inputEl;
+    this.onSelectFolder = onSelectFolder;
+  }
+
+  public getSuggestions(query: string): TFolder[] {
+    const lowerQuery = query.trim().toLowerCase();
+    const folders: TFolder[] = [];
+    for (const file of this.app.vault.getAllLoadedFiles()) {
+      if (file instanceof TFolder && file.path) {
+        if (!lowerQuery || file.path.toLowerCase().includes(lowerQuery)) {
+          folders.push(file);
+        }
+      }
+    }
+    folders.sort((a, b) => a.path.localeCompare(b.path));
+    return folders;
+  }
+
+  public renderSuggestion(folder: TFolder, el: HTMLElement): void {
+    el.setText(folder.path);
+  }
+
+  public selectSuggestion(folder: TFolder): void {
+    this.inputEl.value = folder.path;
+    this.onSelectFolder(folder.path);
+    this.close();
+  }
+}
 
 export class PureNodeSettingTab extends PluginSettingTab {
   private plugin: PureNodePlugin;
@@ -34,16 +74,26 @@ export class PureNodeSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Auto-open MarkMind notes (mindmap-plugin: basic)")
-      .setDesc("Automatically open existing MarkMind Markdown files in Pure Node without modifying their frontmatter.")
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.autoOpenMarkMind)
-          .onChange(async (value) => {
-            this.plugin.settings.autoOpenMarkMind = value;
+      .setName("Mind Maps folder")
+      .setDesc("Automatically open Markdown files inside this folder (and its subfolders) in Mind Map view. Leave blank to disable.")
+      .addText((text) => {
+        text
+          .setPlaceholder("e.g. Mind Maps")
+          .setValue(this.plugin.settings.mindMapsFolder)
+          .onChange((value) => {
+            void (async () => {
+              this.plugin.settings.mindMapsFolder = normalizeFolderPath(value);
+              await this.plugin.saveSettings();
+            })();
+          });
+
+        new FolderSuggest(this.app, text.inputEl, (folderPath) => {
+          void (async () => {
+            this.plugin.settings.mindMapsFolder = normalizeFolderPath(folderPath);
             await this.plugin.saveSettings();
-          })
-      );
+          })();
+        });
+      });
 
     new Setting(containerEl)
       .setName("Show background alignment dots")

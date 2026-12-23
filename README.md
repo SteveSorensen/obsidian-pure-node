@@ -5,7 +5,7 @@ A MindNode-inspired visual mind mapping plugin for Obsidian built on clean, port
 ## Features
 
 - **Hybrid Markdown Format**: Keeps your notes 100% readable Markdown (YAML frontmatter, headings, bullets, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes) while storing visual overrides (shapes, colors, manual drag offsets, layout, theme, and cross-connections) in a hidden `%% pure-node-data %%` Obsidian comment block.
-- **Zero-Friction Compatibility**: Auto-opens notes with `pure-node: true` or existing MarkMind notes (`mindmap-plugin: basic`), and adds a one-click header switch button to view any Markdown or Pure Tasks note as a mind map.
+- **Zero-Friction Workflow**: Auto-opens notes with `pure-node: true` or files inside your configured Mind Maps folder, and adds a one-click header switch button to view any Markdown note as a mind map.
 - **Freeform Dragging & Re-parenting**: Drag any node into open space to override auto-layout, drag near another node to re-parent with a live drop preview, or `Shift+Drag` to detach into an independent floating root.
 - **MindNode Visual Polish**:
   - 8 node shapes: Rounded, Pill, Rectangle, Line (underline), Oval, Cloud, Hexagon, Octagon.

@@ -101,6 +101,7 @@
   width: 14px;
   height: 14px;
   stroke-width: 2.25;
+  flex-shrink: 0;
 }
 
 .pn-edge-toggle:hover {
@@ -149,11 +150,14 @@
   width: 17px;
   height: 17px;
   stroke-width: 1.75;
+  flex-shrink: 0;
 }
 
-.pn-header-icon-btn:hover {
-  background: var(--pn-surface-hover) !important;
-  color: var(--text-normal);
+@media (hover: hover) {
+  .pn-header-icon-btn:hover {
+    background: var(--pn-surface-hover) !important;
+    color: var(--text-normal);
+  }
 }
 
 .pn-header-icon-btn.is-active {
@@ -386,7 +390,7 @@
   overflow: hidden;
   outline: none;
   cursor: grab;
-  background-image: radial-gradient(var(--pn-dot-color, rgba(128, 128, 128, 0.12)) 1px, transparent 1px);
+  background-image: radial-gradient(var(--pn-dot-color, rgba(128, 128, 128, 0.24)) 1.25px, transparent 1.25px);
   background-size: 24px 24px;
   touch-action: none;
 }
@@ -714,10 +718,17 @@ textarea.pn-node-editor:active {
   height: 14px;
 }
 
-.pn-hud-btn:hover,
-.pn-hud-pct:hover {
-  background: var(--pn-surface-hover) !important;
-  color: var(--text-normal);
+@media (hover: hover) {
+  .pn-hud-btn:hover,
+  .pn-hud-pct:hover {
+    background: var(--pn-surface-hover) !important;
+    color: var(--text-normal);
+  }
+}
+
+.pn-hud-btn:focus,
+.pn-hud-pct:focus {
+  outline: none;
 }
 
 .pn-hud-btn.is-active {
@@ -1283,12 +1294,169 @@ input.pn-outline-editor:focus {
 }
 
 /* ==================== IPAD / MOBILE TOUCH TARGETS ==================== */
-body.is-mobile .pn-edge-toggle {
-  width: 32px;
-  height: 32px;
+body.is-mobile .pure-node-view-container button {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
 }
 
-body.is-mobile .pn-header-icon-btn {
+body.is-mobile .pure-node-view-container button.pn-edge-toggle {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+body.is-mobile .pure-node-view-container .pn-floating-actions {
+  padding: 4px;
+  gap: 4px;
+  border-radius: var(--pn-radius-md);
+  background: var(--pn-surface-elevated);
+  border: 1px solid var(--pn-border-hairline);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+body.is-mobile .pure-node-view-container button.pn-header-icon-btn {
   width: 36px;
   height: 36px;
+  padding: 0;
+}
+
+body.is-mobile .pure-node-view-container button.pn-header-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-hud-btn,
+body.is-mobile .pure-node-view-container button.pn-hud-pct {
+  padding: 6px 8px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-pop-tab {
+  padding: 7px 10px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-pop-action-btn {
+  padding: 8px 10px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-shape-btn {
+  padding: 6px 4px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-seg-btn,
+body.is-mobile .pure-node-view-container button.pn-small-btn {
+  padding: 6px 10px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-outline-act-btn,
+body.is-mobile .pure-node-view-container button.pn-fold-btn,
+body.is-mobile .pure-node-view-container button.pn-add-child-btn {
+  padding: 0;
+}
+
+/* Show selected node handles cleanly on iPad / touch (no hover needed) */
+body.is-mobile .pure-node-view-container .pn-node.is-selected .pn-add-child-btn,
+body.is-mobile .pure-node-view-container .pn-node.is-selected .pn-fold-btn {
+  opacity: 1;
+}
+
+body.is-mobile .pure-node-view-container button.pn-add-child-btn {
+  width: 26px;
+  height: 26px;
+  font-size: 16px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-add-child-btn.is-right {
+  right: -16px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-add-child-btn.is-right.has-fold {
+  right: -44px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-add-child-btn.is-left {
+  left: -16px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-add-child-btn.is-left.has-fold {
+  left: -44px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-fold-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  font-size: 12px;
+}
+
+body.is-mobile .pure-node-view-container .pn-resize-handle {
+  width: 16px;
+  height: 16px;
+  right: -8px;
+  bottom: -8px;
+}
+
+/* Floating Touch Action Bar for Selected Node (iPad / mobile only) */
+.pn-touch-bar {
+  position: absolute;
+  left: 14px;
+  bottom: 42px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--pn-radius-md);
+  background: var(--pn-surface-elevated);
+  border: 1px solid var(--pn-border-hairline);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+}
+
+@media (max-width: 640px) {
+  .pn-touch-bar {
+    left: 50%;
+    bottom: 92px;
+    transform: translateX(-50%);
+  }
+}
+
+body.is-mobile .pure-node-view-container button.pn-touch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--pn-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+body.is-mobile .pure-node-view-container button.pn-touch-btn.is-active {
+  background: var(--pn-surface-active);
+  color: var(--interactive-accent);
+}
+
+body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
+  color: var(--text-error);
+}
+
+.pn-touch-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pn-touch-btn-icon svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.pn-touch-btn-label {
+  line-height: 1;
 }

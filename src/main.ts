@@ -1,6 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureNodeSettings } from "./types";
-import { ensurePureNodeFrontmatter, shouldAutoOpenAsPureNode } from "./parser";
+import { ensurePureNodeFrontmatter, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
 import { PureNodeView, VIEW_TYPE_PURE_NODE } from "./view";
 import { PureNodeSettingTab } from "./settings";
 
@@ -84,9 +84,10 @@ export default class PureNodePlugin extends Plugin {
       })
     );
 
-    // Auto-open files with pure-node: true or mindmap-plugin: basic in PureNodeView
+    // Auto-open files with pure-node: true or inside the configured Mind Maps folder
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
+        this.attachMarkdownHeaderButtons();
         if (!leaf) return;
         this.maybeSwitchToPureNode(leaf);
       })
@@ -94,7 +95,8 @@ export default class PureNodePlugin extends Plugin {
 
     this.registerEvent(
       this.app.workspace.on("file-open", () => {
-        const leaf = this.app.workspace.activeLeaf;
+        this.attachMarkdownHeaderButtons();
+        const leaf = this.app.workspace.getMostRecentLeaf();
         if (leaf) {
           this.maybeSwitchToPureNode(leaf);
         }
@@ -110,7 +112,7 @@ export default class PureNodePlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.attachMarkdownHeaderButtons();
-      const leaf = this.app.workspace.activeLeaf;
+      const leaf = this.app.workspace.getMostRecentLeaf();
       if (leaf) {
         this.maybeSwitchToPureNode(leaf);
       }
@@ -118,11 +120,26 @@ export default class PureNodePlugin extends Plugin {
   }
 
   public onunload(): void {
-    // Cleanup handled by Obsidian registerView / registerEvent
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (!(leaf.view instanceof MarkdownView)) return;
+      leaf.view.containerEl
+        .querySelectorAll(".pure-node-switch-action")
+        .forEach((el) => el.remove());
+    });
   }
 
   public async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const raw = (await this.loadData()) as Partial<PureNodeSettings> | null;
+    const merged: PureNodeSettings = { ...DEFAULT_SETTINGS };
+    if (raw) {
+      for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof PureNodeSettings>) {
+        if (raw[key] !== undefined) {
+          (merged as unknown as Record<string, unknown>)[key] = raw[key];
+        }
+      }
+    }
+    merged.mindMapsFolder = normalizeFolderPath(merged.mindMapsFolder || "");
+    this.settings = merged;
   }
 
   public async saveSettings(): Promise<void> {
@@ -149,6 +166,7 @@ export default class PureNodePlugin extends Plugin {
       state: { file: filePath },
       active: true
     });
+    this.attachMarkdownHeaderButtons();
   }
 
   private maybeSwitchToPureNode(leaf: WorkspaceLeaf): void {
@@ -162,22 +180,24 @@ export default class PureNodePlugin extends Plugin {
     }
 
     const cache = this.app.metadataCache.getFileCache(file);
-    if (shouldAutoOpenAsPureNode(cache?.frontmatter, this.settings)) {
+    if (shouldAutoOpenAsPureNode(cache?.frontmatter, this.settings, file.path)) {
       void this.switchLeafToMindMap(leaf, file);
     }
   }
 
   private attachMarkdownHeaderButtons(): void {
-    if (!this.settings.showHeaderSwitchButton) return;
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (!(leaf.view instanceof MarkdownView)) return;
       const view = leaf.view;
       const existing = view.containerEl.querySelector(".pure-node-switch-action");
       if (existing) return;
-      const btn = view.addAction("git-fork", "Open as Pure Node Mind Map", async () => {
-        if (view.file) {
-          await this.switchLeafToMindMap(leaf, view.file);
-        }
+      const btn = view.addAction("git-fork", "Open as Pure Node Mind Map", () => {
+        void (async () => {
+          if (view.file) {
+            await view.save();
+            await this.switchLeafToMindMap(leaf, view.file);
+          }
+        })();
       });
       btn.addClass("pure-node-switch-action");
     });
@@ -185,7 +205,11 @@ export default class PureNodePlugin extends Plugin {
 
   private async createNewMindMap(): Promise<void> {
     const activeFile = this.app.workspace.getActiveFile();
-    const folder = activeFile?.parent?.path ?? "";
+    const configuredFolder = normalizeFolderPath(this.settings.mindMapsFolder);
+    const folder = configuredFolder || activeFile?.parent?.path || "";
+    if (configuredFolder && !this.app.vault.getAbstractFileByPath(configuredFolder)) {
+      await this.app.vault.createFolder(configuredFolder);
+    }
     const baseName = "Untitled Mind Map";
     let candidate = folder ? `${folder}/${baseName}.md` : `${baseName}.md`;
     let idx = 2;

@@ -72,6 +72,7 @@ export class PureNodeView extends TextFileView {
   private floatingActionsEl!: HTMLDivElement;
   private viewPopoverEl!: HTMLDivElement;
   private hudEl!: HTMLDivElement;
+  private touchBarEl!: HTMLDivElement;
   private bannerEl!: HTMLDivElement;
   private zenExitBtnEl!: HTMLButtonElement;
 
@@ -94,6 +95,7 @@ export class PureNodeView extends TextFileView {
         origRootPos?: { x: number; y: number };
         moved: boolean;
         dropTargetId: string | null;
+        isTouch: boolean;
       }
     | {
         mode: "add-child";
@@ -130,8 +132,21 @@ export class PureNodeView extends TextFileView {
     | null = null;
 
   private isSavingInternally = false;
+  private isDirty = false;
   private saveTimer: number | null = null;
   private longPressTimer: number | null = null;
+  private lastTouchTap: { nodeId: string; time: number } | null = null;
+  private activeMenu: Menu | null = null;
+  private lastMenuOpenTime = 0;
+  private activeTouchPointers = new Map<number, { x: number; y: number }>();
+  private pinchState: {
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: PureNodePlugin) {
     super(leaf);
@@ -158,6 +173,7 @@ export class PureNodeView extends TextFileView {
 
   public setViewData(data: string, clear: boolean): void {
     if (this.isSavingInternally) return;
+    this.isDirty = false;
     if (clear) {
       this.history.clear();
       this.hasFittedOnce = false;
@@ -171,13 +187,17 @@ export class PureNodeView extends TextFileView {
       this.file?.basename ?? "Mind Map",
       this.plugin.settings
     );
-    if (!this.selectedNodeId && this.doc.roots.length > 0) {
+    if (
+      !document.body.classList.contains("is-mobile") &&
+      !this.selectedNodeId &&
+      this.doc.roots.length > 0
+    ) {
       this.selectOnly(this.doc.roots[0].id);
     }
     this.renderAll();
     if (!this.hasFittedOnce) {
       window.requestAnimationFrame(() => {
-        this.zoomToFit();
+        this.zoomToFit(1.25);
         this.hasFittedOnce = true;
       });
     }
@@ -195,9 +215,11 @@ export class PureNodeView extends TextFileView {
     this.contentEl.addClass("pure-node-view-container");
 
     // Header action to switch to Markdown view
-    this.addAction("file-text", "Switch to Markdown View", async () => {
-      await this.flushSave();
-      await this.plugin.switchLeafToMarkdown(this.leaf);
+    this.addAction("file-text", "Switch to Markdown View", () => {
+      void (async () => {
+        await this.flushSave();
+        await this.plugin.switchLeafToMarkdown(this.leaf);
+      })();
     });
 
     this.rootEl = this.contentEl.createDiv({ cls: "pn-root" });
@@ -233,6 +255,8 @@ export class PureNodeView extends TextFileView {
     this.viewPopoverEl.onpointerdown = (e) => e.stopPropagation();
 
     this.hudEl = this.stageEl.createDiv({ cls: "pn-hud" });
+    this.touchBarEl = this.stageEl.createDiv({ cls: "pn-touch-bar pn-hidden" });
+    this.touchBarEl.onpointerdown = (e) => e.stopPropagation();
     this.zenExitBtnEl = this.stageEl.createEl("button", {
       cls: "pn-zen-exit-btn",
       text: "Exit Zen (Esc)"
@@ -300,6 +324,7 @@ export class PureNodeView extends TextFileView {
   }
 
   private scheduleSave(): void {
+    this.isDirty = true;
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
     }
@@ -314,7 +339,8 @@ export class PureNodeView extends TextFileView {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    if (!this.file) return;
+    if (!this.file || !this.isDirty) return;
+    this.isDirty = false;
     this.isSavingInternally = true;
     try {
       this.requestSave();
@@ -408,6 +434,7 @@ export class PureNodeView extends TextFileView {
     this.renderConnectBanner();
     this.renderCanvas(theme);
     this.renderHud();
+    this.renderTouchBar();
     if (this.showOutline) {
       this.renderOutline();
     }
@@ -504,7 +531,85 @@ export class PureNodeView extends TextFileView {
           this.renderAll();
         })
     );
-    menu.showAtPosition({ x: rect.left, y: rect.bottom + 6 });
+    this.showMenuAt(menu, rect.left, rect.bottom + 6);
+  }
+
+  private showMenuAt(menu: Menu, x: number, y: number): void {
+    this.clearLongPress();
+    const now = Date.now();
+    // Prevent iPadOS double-fire (long-press timer + native contextmenu)
+    if (this.activeMenu && now - this.lastMenuOpenTime < 650) {
+      return;
+    }
+    if (this.activeMenu) {
+      this.activeMenu.hide();
+      this.activeMenu = null;
+    }
+    // Remove any lingering Obsidian menu DOM nodes before opening a fresh one
+    document.querySelectorAll("body > .menu").forEach((el) => el.remove());
+
+    this.activeMenu = menu;
+    this.lastMenuOpenTime = now;
+    menu.onHide(() => {
+      if (this.activeMenu === menu) {
+        this.activeMenu = null;
+      }
+    });
+
+    const margin = 16;
+    const estW = 240;
+    const estH = 380;
+    const isMobile = document.body.classList.contains("is-mobile");
+
+    let safeX: number;
+    let safeY: number;
+    let minTop = margin;
+    let maxBottom = window.innerHeight - margin;
+
+    if (isMobile) {
+      const topBarRect = this.floatingActionsEl?.getBoundingClientRect();
+      const hudRect = this.hudEl?.getBoundingClientRect();
+      if (topBarRect && topBarRect.bottom > 0) {
+        minTop = Math.max(margin, topBarRect.bottom + 10);
+      }
+      if (hudRect && hudRect.top > minTop + 120) {
+        maxBottom = Math.min(maxBottom, hudRect.top - 10);
+      }
+      safeX = Math.max(margin, window.innerWidth - estW - margin);
+      safeY = minTop;
+    } else {
+      safeX = Math.max(margin, Math.min(x, window.innerWidth - estW - margin));
+      safeY = Math.max(margin, Math.min(y, window.innerHeight - estH - margin));
+    }
+
+    menu.showAtPosition({ x: safeX, y: safeY });
+
+    // Clamp actual rendered menu inside the viewport (and keep right-docked on iPad)
+    window.requestAnimationFrame(() => {
+      const dom = (menu as unknown as { dom?: HTMLElement }).dom;
+      if (!dom) return;
+      const rect = dom.getBoundingClientRect();
+      const availH = Math.max(160, maxBottom - minTop);
+      let left = isMobile
+        ? Math.max(margin, window.innerWidth - rect.width - margin)
+        : rect.left;
+      let top = isMobile ? minTop : rect.top;
+
+      if (left + rect.width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - rect.width - margin);
+      }
+      if (top + rect.height > maxBottom) {
+        top = Math.max(minTop, maxBottom - rect.height);
+      }
+      if (left !== rect.left || top !== rect.top) {
+        dom.style.left = `${left}px`;
+        dom.style.top = `${top}px`;
+      }
+      if (rect.height > availH) {
+        dom.style.maxHeight = `${availH}px`;
+        dom.style.overflowY = "auto";
+      }
+    });
   }
 
   private renderViewPopover(): void {
@@ -731,14 +836,21 @@ export class PureNodeView extends TextFileView {
 
     const dotsBtn = this.hudEl.createEl("button", {
       cls: `pn-hud-btn ${this.plugin.settings.showBackgroundDots ? "is-active" : ""}`,
-      attr: { title: "Toggle Background Alignment Dots" }
+      attr: {
+        title: "Toggle Background Alignment Dots",
+        "aria-pressed": String(this.plugin.settings.showBackgroundDots)
+      }
     });
     setIcon(dotsBtn, "grid");
-    dotsBtn.onclick = async () => {
+    dotsBtn.onclick = () => {
       this.plugin.settings.showBackgroundDots = !this.plugin.settings.showBackgroundDots;
-      await this.plugin.saveSettings();
       this.stageEl.toggleClass("pn-no-dots", !this.plugin.settings.showBackgroundDots);
+      dotsBtn.blur();
       this.renderHud();
+      if (this.viewPopoverOpen) {
+        this.renderViewPopover();
+      }
+      void this.plugin.saveSettings();
     };
 
     const zoomOut = this.hudEl.createEl("button", {
@@ -775,6 +887,89 @@ export class PureNodeView extends TextFileView {
     });
     setIcon(fitBtn, "maximize-2");
     fitBtn.onclick = () => this.zoomToFit();
+  }
+
+  private renderTouchBar(): void {
+    if (!this.touchBarEl) return;
+    const isMobile = document.body.classList.contains("is-mobile");
+    const box = this.selectedNodeId ? this.boxMap.get(this.selectedNodeId) : undefined;
+    if (!isMobile || !box || this.editingNodeId || this.zenMode) {
+      this.touchBarEl.addClass("pn-hidden");
+      this.touchBarEl.empty();
+      return;
+    }
+
+    this.touchBarEl.removeClass("pn-hidden");
+    this.touchBarEl.empty();
+
+    const found = this.findNodeAndParent(box.node.id);
+    const hasParent = Boolean(found?.parent);
+
+    const addBtn = (
+      icon: string,
+      label: string,
+      title: string,
+      onClick: (btnEl: HTMLButtonElement) => void,
+      extraCls = ""
+    ) => {
+      const btn = this.touchBarEl.createEl("button", {
+        cls: `pn-touch-btn ${extraCls}`.trim(),
+        attr: { title, "aria-label": title }
+      });
+      const iconWrap = btn.createSpan({ cls: "pn-touch-btn-icon" });
+      setIcon(iconWrap, icon);
+      if (label) {
+        btn.createSpan({ cls: "pn-touch-btn-label", text: label });
+      }
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        btn.blur();
+        onClick(btn);
+      };
+    };
+
+    addBtn("pencil", "Edit", "Edit Node Text", () => {
+      this.startEditing(box.node.id);
+    });
+
+    addBtn("plus", "Child", "Add Child Node", () => {
+      this.addChildToSelected();
+    });
+
+    if (hasParent) {
+      addBtn("corner-down-right", "Sibling", "Add Sibling Node", () => {
+        this.addSiblingToSelected();
+      });
+    }
+
+    addBtn(
+      "sliders-horizontal",
+      "Style",
+      "Style Selected Node",
+      () => {
+        this.viewPopoverOpen = true;
+        this.viewPopoverTab = "node";
+        this.renderViewPopover();
+        this.renderFloatingActions();
+        this.renderTouchBar();
+      },
+      this.viewPopoverOpen && this.viewPopoverTab === "node" ? "is-active" : ""
+    );
+
+    addBtn("more-horizontal", "", "More Node Actions", (btnEl) => {
+      const rect = btnEl.getBoundingClientRect();
+      this.openNodeContextMenu({ clientX: rect.left, clientY: rect.top - 8 }, box);
+    });
+
+    addBtn(
+      "trash-2",
+      "",
+      "Delete Selected Node",
+      () => {
+        this.deleteSelectedNodes();
+      },
+      "is-danger"
+    );
   }
 
   private updateHudZoomText(): void {
@@ -1151,6 +1346,7 @@ export class PureNodeView extends TextFileView {
       nodeEl.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (Date.now() - this.lastMenuOpenTime < 650) return;
         this.openNodeContextMenu(e, box);
       };
       nodeEl.ondblclick = (e) => {
@@ -1822,21 +2018,97 @@ export class PureNodeView extends TextFileView {
   private bindStageEvents(): void {
     this.hudEl.onpointerdown = (e) => e.stopPropagation();
 
+    // Two-finger pinch-to-zoom (and two-finger pan) on iPad / touch devices
+    this.stageEl.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.pointerType !== "touch") return;
+        if (
+          (e.target as HTMLElement | null)?.closest(
+            ".pn-hud, .pn-touch-bar, .pn-zen-exit-btn, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          )
+        ) {
+          return;
+        }
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouchPointers.size === 2) {
+          this.clearLongPress();
+          this.dragState = null;
+          const pts = Array.from(this.activeTouchPointers.values());
+          const rect = this.stageEl.getBoundingClientRect();
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          this.pinchState = {
+            startDist: Math.max(10, dist),
+            startZoom: this.zoom,
+            startMidX: (pts[0].x + pts[1].x) / 2 - rect.left,
+            startMidY: (pts[0].y + pts[1].y) / 2 - rect.top,
+            startPanX: this.panX,
+            startPanY: this.panY
+          };
+          e.stopPropagation();
+        }
+      },
+      true
+    );
+
+    this.stageEl.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerType !== "touch") return;
+        if (!this.activeTouchPointers.has(e.pointerId)) return;
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.pinchState && this.activeTouchPointers.size === 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          const pts = Array.from(this.activeTouchPointers.values());
+          const rect = this.stageEl.getBoundingClientRect();
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+          const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+
+          const scale = dist / this.pinchState.startDist;
+          const nextZoom = Math.min(2.6, Math.max(0.25, this.pinchState.startZoom * scale));
+          const worldMidX =
+            (this.pinchState.startMidX - this.pinchState.startPanX) / this.pinchState.startZoom;
+          const worldMidY =
+            (this.pinchState.startMidY - this.pinchState.startPanY) / this.pinchState.startZoom;
+
+          this.zoom = nextZoom;
+          this.panX = midX - worldMidX * nextZoom;
+          this.panY = midY - worldMidY * nextZoom;
+          this.updateTransform();
+          this.updateHudZoomText();
+        }
+      },
+      true
+    );
+
+    const endTouchPointer = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      this.activeTouchPointers.delete(e.pointerId);
+      if (this.activeTouchPointers.size < 2) {
+        this.pinchState = null;
+      }
+    };
+    this.stageEl.addEventListener("pointerup", endTouchPointer, true);
+    this.stageEl.addEventListener("pointercancel", endTouchPointer, true);
+
     this.stageEl.oncontextmenu = (e) => {
       if (
         (e.target as HTMLElement | null)?.closest(
-          ".pn-hud, .pn-zen-exit-btn, .pn-node, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          ".pn-hud, .pn-touch-bar, .pn-zen-exit-btn, .pn-node, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
         )
       )
         return;
       e.preventDefault();
+      if (Date.now() - this.lastMenuOpenTime < 650) return;
       this.openCanvasContextMenu(e);
     };
 
     this.stageEl.ondblclick = (e) => {
       if (
         (e.target as HTMLElement | null)?.closest(
-          ".pn-hud, .pn-zen-exit-btn, .pn-node, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          ".pn-hud, .pn-touch-bar, .pn-zen-exit-btn, .pn-node, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
         )
       )
         return;
@@ -1847,10 +2119,11 @@ export class PureNodeView extends TextFileView {
     };
 
     this.stageEl.onpointerdown = (e) => {
+      if (this.pinchState || this.activeTouchPointers.size >= 2) return;
       if (e.button !== 0 && e.button !== 1) return;
       if (
         (e.target as HTMLElement | null)?.closest(
-          ".pn-hud, .pn-shortcut-bar, .pn-zen-exit-btn, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          ".pn-hud, .pn-touch-bar, .pn-shortcut-bar, .pn-zen-exit-btn, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
         )
       )
         return;
@@ -1921,7 +2194,8 @@ export class PureNodeView extends TextFileView {
           e.clientX - this.dragState.startClientX,
           e.clientY - this.dragState.startClientY
         );
-        if (moved < 5 && (this.selectedNodeId || this.selectedNodeIds.size > 0)) {
+        const tapLimit = e.pointerType === "touch" ? 10 : 5;
+        if (moved < tapLimit && (this.selectedNodeId || this.selectedNodeIds.size > 0)) {
           this.selectOnly(null);
           this.renderAll();
         }
@@ -2074,6 +2348,7 @@ export class PureNodeView extends TextFileView {
   }
 
   private handleNodePointerDown(e: PointerEvent, box: LayoutNodeBox): void {
+    if (this.pinchState || this.activeTouchPointers.size >= 2) return;
     if (e.button !== 0) return;
     e.stopPropagation();
     this.stageEl.focus({ preventScroll: true });
@@ -2111,6 +2386,11 @@ export class PureNodeView extends TextFileView {
       return;
     }
 
+    const isTouch =
+      e.pointerType === "touch" ||
+      e.pointerType === "pen" ||
+      document.body.classList.contains("is-mobile");
+
     this.selectOnly(box.node.id);
     if (this.viewPopoverOpen && this.viewPopoverTab === "node") {
       this.renderViewPopover();
@@ -2135,7 +2415,8 @@ export class PureNodeView extends TextFileView {
       origDy: box.node.manualOffset?.dy ?? 0,
       origRootPos: box.node.rootPosition ? { ...box.node.rootPosition } : { x: box.x, y: box.y },
       moved: false,
-      dropTargetId: null
+      dropTargetId: null,
+      isTouch
     };
     this.clearLongPress();
     if (e.pointerType === "touch") {
@@ -2154,7 +2435,8 @@ export class PureNodeView extends TextFileView {
     const dxScreen = e.clientX - this.dragState.startClientX;
     const dyScreen = e.clientY - this.dragState.startClientY;
 
-    if (!this.dragState.moved && Math.hypot(dxScreen, dyScreen) < 5) {
+    const dragThreshold = this.dragState.isTouch ? 10 : 5;
+    if (!this.dragState.moved && Math.hypot(dxScreen, dyScreen) < dragThreshold) {
       return;
     }
     this.dragState.moved = true;
@@ -2229,7 +2511,22 @@ export class PureNodeView extends TextFileView {
   private handleNodePointerUp(e: PointerEvent): void {
     if (!this.dragState || this.dragState.mode !== "node") return;
     if (!this.dragState.moved) {
-      this.startEditing(this.dragState.nodeId);
+      if (this.dragState.isTouch) {
+        const now = Date.now();
+        if (
+          this.lastTouchTap &&
+          this.lastTouchTap.nodeId === this.dragState.nodeId &&
+          now - this.lastTouchTap.time < 350
+        ) {
+          this.lastTouchTap = null;
+          this.startEditing(this.dragState.nodeId);
+        } else {
+          this.lastTouchTap = { nodeId: this.dragState.nodeId, time: now };
+          this.renderAll();
+        }
+      } else {
+        this.startEditing(this.dragState.nodeId);
+      }
       return;
     }
 
@@ -2579,7 +2876,7 @@ export class PureNodeView extends TextFileView {
           this.renderAll();
         })
     );
-    menu.showAtPosition({ x: pos.clientX, y: pos.clientY });
+    this.showMenuAt(menu, pos.clientX, pos.clientY);
   }
 
   private openNodeContextMenu(
@@ -2833,7 +3130,7 @@ export class PureNodeView extends TextFileView {
           .onClick(() => this.deleteSelectedNodes())
       );
     }
-    menu.showAtPosition({ x: pos.clientX, y: pos.clientY });
+    this.showMenuAt(menu, pos.clientX, pos.clientY);
   }
 
   // ==================== TREE OPERATIONS ====================
@@ -3054,6 +3351,7 @@ export class PureNodeView extends TextFileView {
   }
 
   private startEditing(nodeId: string): void {
+    this.clearLongPress();
     this.selectOnly(nodeId);
     this.editingNodeId = nodeId;
     this.renderAll();
@@ -3076,6 +3374,7 @@ export class PureNodeView extends TextFileView {
       this.boxes = layoutRes.boxes;
       this.boxMap = layoutRes.boxMap;
       this.renderCanvas(theme);
+      this.renderTouchBar();
       if (this.showOutline) {
         this.renderOutline();
       }
@@ -3167,7 +3466,7 @@ export class PureNodeView extends TextFileView {
     this.updateHudZoomText();
   }
 
-  private zoomToFit(): void {
+  private zoomToFit(maxZoom = 2.6): void {
     if (this.boxes.length === 0) return;
     const rect = this.stageEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -3185,10 +3484,10 @@ export class PureNodeView extends TextFileView {
 
     const contentW = Math.max(120, maxX - minX);
     const contentH = Math.max(120, maxY - minY);
-    const pad = 72;
+    const pad = 64;
     const scaleX = (rect.width - pad * 2) / contentW;
     const scaleY = (rect.height - pad * 2) / contentH;
-    this.zoom = Math.min(1.15, Math.max(0.3, Math.min(scaleX, scaleY)));
+    this.zoom = Math.min(maxZoom, Math.max(0.25, Math.min(scaleX, scaleY)));
 
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;
