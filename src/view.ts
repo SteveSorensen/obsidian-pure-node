@@ -230,6 +230,17 @@ export class PureNodeView extends TextFileView {
     this.contentEl.empty();
     this.contentEl.addClass("pure-node-view-container");
 
+    // Prevent Obsidian Mobile's workspace horizontal swipe gesture from opening
+    // the left/right sidebars anywhere inside the Pure Node view.
+    const stopMobileDrawerSwipe = (e: TouchEvent) => {
+      if (!document.body.classList.contains("is-mobile")) return;
+      e.stopPropagation();
+    };
+    this.registerDomEvent(this.contentEl, "touchstart", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchmove", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchend", stopMobileDrawerSwipe, { passive: true });
+    this.registerDomEvent(this.contentEl, "touchcancel", stopMobileDrawerSwipe, { passive: true });
+
     // Optional Pure Tasks integration: show Task View icon when Pure Tasks plugin is installed
     const pluginsApi = (
       this.app as unknown as {
@@ -2604,6 +2615,22 @@ export class PureNodeView extends TextFileView {
   // ==================== INTERACTIONS: PAN, ZOOM, DRAG, KEYBOARD ====================
 
   private bindStageEvents(): void {
+    // Prevent Obsidian Mobile / iPadOS gesture recognizers from hijacking
+    // horizontal canvas pans or drags to open the left/right sidebars.
+    this.stageEl.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!document.body.classList.contains("is-mobile")) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".pn-view-popover, .pn-outline-panel, input, textarea, select")) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      { passive: false }
+    );
+
     // Two-finger pinch-to-zoom (and two-finger pan) on iPad / touch devices
     this.stageEl.addEventListener(
       "pointerdown",

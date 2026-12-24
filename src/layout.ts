@@ -80,18 +80,25 @@ function measureWrappedText(
   };
 }
 
+function getInterfaceFontFamily(): string {
+  if (typeof document !== "undefined" && typeof getComputedStyle === "function") {
+    const ff = getComputedStyle(document.body).fontFamily;
+    if (ff && ff.trim().length > 0) return ff;
+  }
+  return "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+}
+
 export function measureNodeSize(node: MindNode, depth: number): { width: number; height: number } {
   const plain = stripMarkdownForMeasure(node.text || "Topic");
   const isRoot = depth === 0;
   const isMain = depth === 1;
-  const font = isRoot
-    ? "700 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-    : "500 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  const family = getInterfaceFontFamily();
+  const font = isRoot ? `700 16px ${family}` : `500 13.5px ${family}`;
   const fallbackCharW = isRoot ? 8.8 : 7.3;
   const lineH = isRoot ? 22 : 18.5;
   const padX = isRoot ? 30 : isMain ? 24 : 20;
   const padY = isRoot ? 15 : isMain ? 12 : 10;
-  const extraTask = node.isTask ? 22 : 0;
+  const extraTask = node.isTask ? 24 : 0;
   const maxTextW = isRoot ? 250 : 220;
 
   const measured = measureWrappedText(plain, font, maxTextW, fallbackCharW);

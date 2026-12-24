@@ -1,7 +1,7 @@
 {
   "id": "pure-node",
   "name": "Pure Node",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "minAppVersion": "1.7.0",
   "description": "A MindNode-inspired visual mind mapping plugin built on clean, portable Markdown files with freeform node dragging, node shapes, tapered branches, cross-connections, Focus Mode, and live Outline sync.",
   "author": "Steve Sorensen",
