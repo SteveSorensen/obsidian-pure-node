@@ -837,12 +837,10 @@ export class PureNodeView extends TextFileView {
         top = Math.max(minTop, maxBottom - rect.height);
       }
       if (left !== rect.left || top !== rect.top) {
-        dom.style.left = `${left}px`;
-        dom.style.top = `${top}px`;
+        dom.setCssStyles({ left: `${left}px`, top: `${top}px` });
       }
       if (rect.height > availH) {
-        dom.style.maxHeight = `${availH}px`;
-        dom.style.overflowY = "auto";
+        dom.setCssStyles({ maxHeight: `${availH}px`, overflowY: "auto" });
       }
     });
   }
@@ -1630,11 +1628,10 @@ export class PureNodeView extends TextFileView {
           attr: { rows: "1" }
         });
         input.value = box.node.text;
-        input.style.color = textColor;
-        input.style.caretColor = textColor;
+        input.setCssStyles({ color: textColor, caretColor: textColor });
         const autoSize = () => {
-          input.style.height = "auto";
-          input.style.height = `${Math.max(18, input.scrollHeight)}px`;
+          input.setCssStyles({ height: "auto" });
+          input.setCssStyles({ height: `${Math.max(18, input.scrollHeight)}px` });
         };
         input.oninput = autoSize;
         input.onpointerdown = (e) => e.stopPropagation();
@@ -1733,10 +1730,8 @@ export class PureNodeView extends TextFileView {
           e.stopPropagation();
           e.preventDefault();
           if (this.editingNodeId) {
-            const activeInput = this.htmlLayerEl.querySelector(
-              "textarea.pn-node-editor"
-            ) as HTMLTextAreaElement | null;
-            if (activeInput) {
+            const activeInput = this.htmlLayerEl.querySelector("textarea.pn-node-editor");
+            if (activeInput instanceof HTMLTextAreaElement) {
               this.finishEditing(this.editingNodeId, activeInput.value, true);
             }
           }
@@ -1783,10 +1778,8 @@ export class PureNodeView extends TextFileView {
           e.stopPropagation();
           e.preventDefault();
           if (this.editingNodeId) {
-            const activeInput = this.htmlLayerEl.querySelector(
-              "textarea.pn-node-editor"
-            ) as HTMLTextAreaElement | null;
-            if (activeInput) {
+            const activeInput = this.htmlLayerEl.querySelector("textarea.pn-node-editor");
+            if (activeInput instanceof HTMLTextAreaElement) {
               this.finishEditing(this.editingNodeId, activeInput.value, true);
             }
           }
@@ -2336,9 +2329,10 @@ export class PureNodeView extends TextFileView {
       const picked = fillPicker.value;
       this.commitChange(() => {
         for (const n of targets) {
-          n.style.fillColor = picked;
-          if (!n.style.fillMode || n.style.fillMode === "none") {
-            n.style.fillMode = "solid";
+          const targetStyle = n.style;
+          targetStyle.fillColor = picked;
+          if (!targetStyle.fillMode || targetStyle.fillMode === "none") {
+            targetStyle.fillMode = "solid";
           }
         }
       });

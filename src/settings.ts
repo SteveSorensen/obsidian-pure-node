@@ -56,10 +56,14 @@ export class PureNodeSettingTab extends PluginSettingTab {
   }
 
   public display(): void {
+    this.render();
+  }
+
+  private render(): void {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "Pure Node Settings" });
+    new Setting(containerEl).setName("Pure Node").setHeading();
 
     new Setting(containerEl)
       .setName("Auto-open notes with pure-node: true")
@@ -187,7 +191,7 @@ export class PureNodeSettingTab extends PluginSettingTab {
   }
 
   private renderAiSettings(containerEl: HTMLElement): void {
-    containerEl.createEl("h3", { text: "AI Power Features (Desktop Only)" });
+    new Setting(containerEl).setName("AI Power Features (Desktop Only)").setHeading();
 
     const currentProvider: AiProvider = this.plugin.settings.aiProvider || "gemini";
     let modelDropdown: DropdownComponent | null = null;
@@ -273,7 +277,7 @@ export class PureNodeSettingTab extends PluginSettingTab {
             this.plugin.settings.aiModel = DEFAULT_AI_MODELS[nextProvider];
             delete this.cachedModels[nextProvider];
             await this.plugin.saveSettings();
-            this.display();
+            this.render();
           })
       );
 

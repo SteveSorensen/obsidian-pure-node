@@ -288,17 +288,18 @@ export function parseMarkdownToDocument(
   const applyMeta = (node: MindNode) => {
     const meta = metaMap[node.metaKey];
     if (meta) {
-      if (meta.shape) node.style.shape = meta.shape;
-      if (meta.branchColor) node.style.branchColor = meta.branchColor;
-      if (meta.fillMode) node.style.fillMode = meta.fillMode;
-      if (meta.fillColor) node.style.fillColor = meta.fillColor;
-      if (meta.borderColor) node.style.borderColor = meta.borderColor;
-      if (meta.hideBorder) node.style.hideBorder = true;
-      if (meta.halo) node.style.halo = true;
-      if (meta.textColor) node.style.textColor = meta.textColor;
-      if (meta.lineStyle) node.style.lineStyle = meta.lineStyle;
-      if (meta.customWidth) node.style.customWidth = meta.customWidth;
-      if (meta.customHeight) node.style.customHeight = meta.customHeight;
+      const styleTarget = node.style;
+      if (meta.shape) styleTarget.shape = meta.shape;
+      if (meta.branchColor) styleTarget.branchColor = meta.branchColor;
+      if (meta.fillMode) styleTarget.fillMode = meta.fillMode;
+      if (meta.fillColor) styleTarget.fillColor = meta.fillColor;
+      if (meta.borderColor) styleTarget.borderColor = meta.borderColor;
+      if (meta.hideBorder) styleTarget.hideBorder = true;
+      if (meta.halo) styleTarget.halo = true;
+      if (meta.textColor) styleTarget.textColor = meta.textColor;
+      if (meta.lineStyle) styleTarget.lineStyle = meta.lineStyle;
+      if (meta.customWidth) styleTarget.customWidth = meta.customWidth;
+      if (meta.customHeight) styleTarget.customHeight = meta.customHeight;
       if (meta.collapsed !== undefined) node.collapsed = meta.collapsed;
       if (meta.side) node.side = meta.side;
       if (meta.manualOffset) node.manualOffset = { ...meta.manualOffset };

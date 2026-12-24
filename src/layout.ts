@@ -23,7 +23,7 @@ let measureCtx: CanvasRenderingContext2D | null = null;
 function getMeasureCtx(): CanvasRenderingContext2D | null {
   if (measureCtx) return measureCtx;
   if (typeof document === "undefined") return null;
-  const c = document.createElement("canvas");
+  const c = createEl("canvas");
   measureCtx = c.getContext("2d");
   return measureCtx;
 }

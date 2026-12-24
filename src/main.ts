@@ -26,12 +26,14 @@ export default class PureNodePlugin extends Plugin {
       id: "toggle-mindmap-view",
       name: "Toggle Mind Map / Markdown view",
       callback: async () => {
-        const leaf = this.app.workspace.activeLeaf;
-        if (!leaf) return;
-        if (leaf.view.getViewType() === VIEW_TYPE_PURE_NODE) {
-          await this.switchLeafToMarkdown(leaf);
-        } else if (leaf.view instanceof MarkdownView && leaf.view.file) {
-          await this.switchLeafToMindMap(leaf, leaf.view.file);
+        const pureView = this.app.workspace.getActiveViewOfType(PureNodeView);
+        if (pureView) {
+          await this.switchLeafToMarkdown(pureView.leaf);
+          return;
+        }
+        const mdView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (mdView && mdView.file) {
+          await this.switchLeafToMindMap(mdView.leaf, mdView.file);
         }
       }
     });
@@ -47,8 +49,8 @@ export default class PureNodePlugin extends Plugin {
 
     // Command: Add pure-node: true to current note and open in Mind Map view
     this.addCommand({
-      id: "enable-pure-node-on-note",
-      name: "Enable Pure Node (pure-node: true) on current note",
+      id: "enable-mindmap-on-note",
+      name: "Enable mind map on current note",
       callback: async () => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") {
@@ -60,10 +62,10 @@ export default class PureNodePlugin extends Plugin {
         if (updated !== content) {
           await this.app.vault.modify(file, updated);
         }
-        const leaf = this.app.workspace.activeLeaf;
-        if (leaf) {
-          await this.switchLeafToMindMap(leaf, file);
-        }
+        const leaf =
+          this.app.workspace.getActiveViewOfType(MarkdownView)?.leaf ??
+          this.app.workspace.getLeaf(false);
+        await this.switchLeafToMindMap(leaf, file);
       }
     });
 
