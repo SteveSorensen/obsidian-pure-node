@@ -228,10 +228,11 @@ export function parseMarkdownToDocument(
       continue;
     }
 
-    const listMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
+    const listMatch = line.match(/^(\s*)(?:([-*+])|(\d+)\.)\s+(.*)$/);
     if (listMatch) {
       const indent = listMatch[1].replace(/\t/g, "  ").length;
-      let text = listMatch[2].trim();
+      const isOrdered = Boolean(listMatch[3]);
+      let text = listMatch[4].trim();
       let isTask = false;
       let taskChecked = false;
 
@@ -249,6 +250,7 @@ export function parseMarkdownToDocument(
         origin: "list",
         isTask: isTask || undefined,
         taskChecked: isTask ? taskChecked : undefined,
+        listStyle: !isTask && isOrdered ? "ordered" : undefined,
         style: {},
         children: []
       };
@@ -288,8 +290,11 @@ export function parseMarkdownToDocument(
     if (meta) {
       if (meta.shape) node.style.shape = meta.shape;
       if (meta.branchColor) node.style.branchColor = meta.branchColor;
+      if (meta.fillMode) node.style.fillMode = meta.fillMode;
       if (meta.fillColor) node.style.fillColor = meta.fillColor;
       if (meta.borderColor) node.style.borderColor = meta.borderColor;
+      if (meta.hideBorder) node.style.hideBorder = true;
+      if (meta.halo) node.style.halo = true;
       if (meta.textColor) node.style.textColor = meta.textColor;
       if (meta.lineStyle) node.style.lineStyle = meta.lineStyle;
       if (meta.customWidth) node.style.customWidth = meta.customWidth;
@@ -318,6 +323,15 @@ export function parseMarkdownToDocument(
     theme: (visualData.theme as ThemeId) ?? settings.defaultTheme,
     defaultLineStyle: (visualData.defaultLineStyle as BranchLineStyle) ?? settings.defaultLineStyle,
     backgroundColor: visualData.backgroundColor,
+    colorScheme:
+      visualData.colorScheme === "light" || visualData.colorScheme === "dark"
+        ? visualData.colorScheme
+        : undefined,
+    flatStyle: Boolean(visualData.flatStyle) || undefined,
+    maxDepth:
+      typeof visualData.maxDepth === "number" && visualData.maxDepth > 0
+        ? Math.floor(visualData.maxDepth)
+        : undefined,
     connections: Array.isArray(visualData.connections) ? visualData.connections : []
   };
 }
@@ -327,7 +341,25 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
 
   const bodyLines: string[] = [];
 
-  const writeNode = (node: MindNode, depth: number, listDepth: number) => {
+  const writeChildren = (children: MindNode[], childDepth: number, parentIsList: boolean) => {
+    let orderedIdx = 0;
+    for (const child of children) {
+      const isOrd = child.origin === "list" && !child.isTask && child.listStyle === "ordered";
+      if (isOrd) {
+        orderedIdx += 1;
+      } else {
+        orderedIdx = 0;
+      }
+      writeNode(
+        child,
+        childDepth,
+        parentIsList ? childDepth : child.origin === "list" ? 1 : 0,
+        isOrd ? orderedIdx : undefined
+      );
+    }
+  };
+
+  const writeNode = (node: MindNode, depth: number, listDepth: number, orderNum?: number) => {
     const useHeading = node.origin === "heading" && listDepth === 0 && depth <= 5;
 
     if (useHeading) {
@@ -343,12 +375,16 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
       if (node.children.length > 0 && node.children[0].origin === "list") {
         bodyLines.push("");
       }
-      for (const child of node.children) {
-        writeNode(child, depth + 1, child.origin === "list" ? 1 : 0);
-      }
+      writeChildren(node.children, depth + 1, false);
     } else {
       const indent = "  ".repeat(Math.max(0, listDepth - 1));
-      const prefix = node.isTask ? (node.taskChecked ? "- [x] " : "- [ ] ") : "- ";
+      const prefix = node.isTask
+        ? node.taskChecked
+          ? "- [x] "
+          : "- [ ] "
+        : node.listStyle === "ordered"
+          ? `${orderNum ?? 1}. `
+          : "- ";
       bodyLines.push(`${indent}${prefix}${node.text}`);
       if (node.note && node.note.trim()) {
         const noteIndent = "  ".repeat(Math.max(0, listDepth));
@@ -356,8 +392,11 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
           bodyLines.push(`${noteIndent}${noteLine}`);
         }
       }
+      let orderedIdx = 0;
       for (const child of node.children) {
-        writeNode(child, depth + 1, listDepth + 1);
+        const isOrd = !child.isTask && child.listStyle === "ordered";
+        orderedIdx = isOrd ? orderedIdx + 1 : 0;
+        writeNode(child, depth + 1, listDepth + 1, isOrd ? orderedIdx : undefined);
       }
     }
   };
@@ -375,8 +414,11 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     const meta: NodeVisualMeta = {};
     if (node.style.shape) meta.shape = node.style.shape;
     if (node.style.branchColor) meta.branchColor = node.style.branchColor;
+    if (node.style.fillMode) meta.fillMode = node.style.fillMode;
     if (node.style.fillColor) meta.fillColor = node.style.fillColor;
     if (node.style.borderColor) meta.borderColor = node.style.borderColor;
+    if (node.style.hideBorder) meta.hideBorder = true;
+    if (node.style.halo) meta.halo = true;
     if (node.style.textColor) meta.textColor = node.style.textColor;
     if (node.style.lineStyle) meta.lineStyle = node.style.lineStyle;
     if (node.style.customWidth) meta.customWidth = node.style.customWidth;
@@ -419,7 +461,10 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     layout: doc.layout,
     theme: doc.theme,
     defaultLineStyle: doc.defaultLineStyle,
-    ...(doc.backgroundColor ? { backgroundColor: doc.backgroundColor } : {})
+    ...(doc.backgroundColor ? { backgroundColor: doc.backgroundColor } : {}),
+    ...(doc.colorScheme && doc.colorScheme !== "auto" ? { colorScheme: doc.colorScheme } : {}),
+    ...(doc.flatStyle ? { flatStyle: true } : {}),
+    ...(doc.maxDepth && doc.maxDepth > 0 ? { maxDepth: doc.maxDepth } : {})
   };
   if (Object.keys(nodesMeta).length > 0) {
     visualPayload.nodes = nodesMeta;

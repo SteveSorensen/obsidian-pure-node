@@ -130,14 +130,7 @@ export default class PureNodePlugin extends Plugin {
 
   public async loadSettings(): Promise<void> {
     const raw = (await this.loadData()) as Partial<PureNodeSettings> | null;
-    const merged: PureNodeSettings = { ...DEFAULT_SETTINGS };
-    if (raw) {
-      for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof PureNodeSettings>) {
-        if (raw[key] !== undefined) {
-          (merged as unknown as Record<string, unknown>)[key] = raw[key];
-        }
-      }
-    }
+    const merged: PureNodeSettings = Object.assign({}, DEFAULT_SETTINGS, raw ?? {});
     merged.mindMapsFolder = normalizeFolderPath(merged.mindMapsFolder || "");
     this.settings = merged;
   }

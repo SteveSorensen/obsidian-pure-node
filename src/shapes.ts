@@ -6,15 +6,20 @@ export interface ShapeDefinition {
 }
 
 export const NODE_SHAPES: ShapeDefinition[] = [
+  // Row 1: Smooth & Rectangular
   { id: "rounded", label: "Rounded" },
   { id: "pill", label: "Pill" },
   { id: "rectangle", label: "Rectangle" },
-  { id: "line", label: "Line" },
   { id: "oval", label: "Oval" },
+  // Row 2: Special & Organic
   { id: "circle", label: "Circle" },
-  { id: "cloud", label: "Cloud" },
+  { id: "line", label: "Line" },
   { id: "star", label: "Star" },
+  { id: "cloud", label: "Cloud" },
+  // Row 3: Geometric Polygons
+  { id: "diamond", label: "Diamond" },
   { id: "hexagon", label: "Hexagon" },
+  { id: "honeycomb", label: "Honeycomb" },
   { id: "octagon", label: "Octagon" }
 ];
 
@@ -49,6 +54,9 @@ export function buildNodeShapePath(shape: NodeShape, w: number, h: number): stri
       const r = Math.min(hw, hh);
       return `M ${-r} 0 A ${r} ${r} 0 1 0 ${r} 0 A ${r} ${r} 0 1 0 ${-r} 0 Z`;
     }
+    case "diamond": {
+      return `M 0 ${-hh} L ${hw} 0 L 0 ${hh} L ${-hw} 0 Z`;
+    }
     case "star": {
       return buildStarPath(Math.min(hw, hh));
     }
@@ -59,6 +67,19 @@ export function buildNodeShapePath(shape: NodeShape, w: number, h: number): stri
       const x2 = hw - inset * 0.6;
       const x3 = hw + inset * 0.4;
       return `M ${x1} ${-hh} L ${x2} ${-hh} L ${x3} 0 L ${x2} ${hh} L ${x1} ${hh} L ${x0} 0 Z`;
+    }
+    case "honeycomb": {
+      // Pointy-top regular hexagon
+      const r = Math.min(hw, hh);
+      const pts: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const angle = -Math.PI / 2 + (i * Math.PI) / 3;
+        const x = (Math.cos(angle) * r).toFixed(2);
+        const y = (Math.sin(angle) * r).toFixed(2);
+        pts.push(`${i === 0 ? "M" : "L"} ${x} ${y}`);
+      }
+      pts.push("Z");
+      return pts.join(" ");
     }
     case "octagon": {
       const cut = Math.min(12, hh * 0.55, hw * 0.25);
@@ -101,8 +122,9 @@ function roundedRectPath(x: number, y: number, w: number, h: number, r: number):
 }
 
 function buildStarPath(outerR: number): string {
+  // Classic 5-point pentagram star with straight horizontal side arms (golden ratio innerR)
   const points = 5;
-  const innerR = outerR * 0.48;
+  const innerR = outerR * 0.381966;
   const coords: string[] = [];
   for (let i = 0; i < points * 2; i++) {
     const r = i % 2 === 0 ? outerR : innerR;
@@ -116,6 +138,20 @@ function buildStarPath(outerR: number): string {
 }
 
 function buildCloudPath(w: number, h: number): string {
+  // For small preview icons, draw a classic unmistakable fluffy cloud silhouette
+  if (w < 48) {
+    return [
+      "M -9 6",
+      "C -13.5 6 -15.5 2.5 -14 -1",
+      "C -13 -3.5 -10.5 -4.5 -8.5 -4",
+      "C -7.5 -8 -3.5 -10 0.5 -9.5",
+      "C 4.5 -9 7.5 -6.5 8 -3.5",
+      "C 11.5 -3.5 14 -1 14 2",
+      "C 14 4.8 11.8 6 9 6",
+      "Z"
+    ].join(" ");
+  }
+
   // Smooth, fluffy MindNode-style scalloped cloud using true outward circular arcs
   const padX = Math.min(10, w * 0.16);
   const padY = Math.min(8, h * 0.22);
@@ -124,7 +160,7 @@ function buildCloudPath(w: number, h: number): string {
   const innerW = ix * 2;
   const innerH = iy * 2;
 
-  const bumpsX = w < 45 ? 2 : Math.max(3, Math.min(5, Math.round(innerW / 38)));
+  const bumpsX = Math.max(3, Math.min(5, Math.round(innerW / 38)));
   const stepX = innerW / bumpsX;
   const rTop = (stepX * 0.58).toFixed(2);
   const rSide = Math.max(innerH * 0.58, stepX * 0.45).toFixed(2);
@@ -298,12 +334,38 @@ export function buildConnectionPath(
 /**
  * Small SVG icon path for the Shape Picker in the Style Inspector (viewBox 0 0 36 22).
  */
-export function buildShapePreviewSvg(shape: NodeShape): string {
-  const pw = shape === "circle" || shape === "star" ? 18 : 26;
-  const ph = shape === "circle" || shape === "star" ? 18 : 14;
+export function appendShapePreviewSvg(parent: HTMLElement, shape: NodeShape): SVGSVGElement {
+  const pw =
+    shape === "circle" || shape === "star" || shape === "honeycomb"
+      ? 18
+      : shape === "oval"
+        ? 16
+        : 26;
+  const ph =
+    shape === "circle" || shape === "star" || shape === "honeycomb"
+      ? 18
+      : shape === "oval"
+        ? 8
+        : shape === "diamond"
+          ? 18
+          : 14;
   const d = buildNodeShapePath(shape, pw, ph);
   const isLine = shape === "line";
-  return `<svg viewBox="-18 -12 36 24" width="32" height="21" aria-hidden="true"><path d="${d}" fill="${
-    isLine ? "none" : "currentColor"
-  }" fill-opacity="${isLine ? "0" : "0.14"}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "-18 -12 36 24");
+  svg.setAttribute("width", "32");
+  svg.setAttribute("height", "21");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", d);
+  path.setAttribute("fill", isLine ? "none" : "currentColor");
+  path.setAttribute("fill-opacity", isLine ? "0" : "0.14");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.7");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  parent.appendChild(svg);
+  return svg;
 }

@@ -114,7 +114,7 @@ export async function callAiJson<T>(
       },
       body: JSON.stringify({
         model,
-        max_tokens: 2048,
+        max_tokens: 4096,
         temperature: 0.4,
         system: `${systemPrompt}\nAlways respond with valid JSON only—no markdown fences or commentary.`,
         messages: [{ role: "user", content: userPrompt }]
@@ -255,12 +255,12 @@ export function serializeOutlineForAi(roots: MindNode[]): string {
     const taskPrefix = n.isTask ? (n.taskChecked ? "[x] " : "[ ] ") : "";
     lines.push(`${indent}- ${taskPrefix}${n.text}`);
     if (n.note && n.note.trim()) {
-      lines.push(`${indent}  (Note: ${n.note.trim().slice(0, 200)})`);
+      lines.push(`${indent}  (Note: ${n.note.trim().slice(0, 4000)})`);
     }
     for (const c of n.children) walk(c, depth + 1);
   };
   for (const r of roots) walk(r, 0);
-  return lines.join("\n").slice(0, 4500);
+  return lines.join("\n").slice(0, 80000);
 }
 
 function sanitizeDrafts(raw: unknown): AiNodeDraft[] {

@@ -1,18 +1,26 @@
+import type { PureAiSkill } from "./aiKit/pureAiTypes";
+
 export type NodeShape =
   | "rounded"
   | "pill"
   | "rectangle"
   | "oval"
   | "circle"
+  | "diamond"
   | "cloud"
   | "star"
   | "line"
   | "hexagon"
+  | "honeycomb"
   | "octagon";
 
-export type LayoutMode = "mindmap" | "right" | "left" | "vertical" | "radial";
+export type LayoutMode = "mindmap" | "right" | "left" | "vertical" | "radial" | "timeline";
 
 export type BranchLineStyle = "tapered" | "uniform" | "dashed";
+
+export type NodeFillMode = "none" | "soft" | "solid";
+
+export type MapColorScheme = "auto" | "light" | "dark";
 
 export type ThemeId =
   | "classic"
@@ -34,8 +42,11 @@ export type MarkdownOrigin = "heading" | "list";
 export interface NodeStyle {
   shape?: NodeShape;
   branchColor?: string;
+  fillMode?: NodeFillMode;
   fillColor?: string;
   borderColor?: string;
+  hideBorder?: boolean;
+  halo?: boolean;
   textColor?: string;
   lineStyle?: BranchLineStyle;
   customWidth?: number;
@@ -56,6 +67,8 @@ export interface MindNode {
   /** Whether the node is a Markdown task (- [ ] / - [x]) */
   isTask?: boolean;
   taskChecked?: boolean;
+  /** List marker style when origin === "list" and not a task */
+  listStyle?: "bullet" | "ordered";
   /** Visual tags displayed as pills on the node */
   visualTags?: string[];
   /** Collapsed branch state */
@@ -87,14 +100,23 @@ export interface MindMapDocument {
   theme: ThemeId;
   defaultLineStyle: BranchLineStyle;
   backgroundColor?: string;
+  /** Optional canvas light/dark override ("auto" follows Obsidian) */
+  colorScheme?: MapColorScheme;
+  /** When true, renders flat vector shapes without drop shadows */
+  flatStyle?: boolean;
+  /** Optional view-only depth limit (1 = root only, 2 = 2 levels, undefined/0 = all levels) */
+  maxDepth?: number;
   connections: NodeConnection[];
 }
 
 export interface NodeVisualMeta {
   shape?: NodeShape;
   branchColor?: string;
+  fillMode?: NodeFillMode;
   fillColor?: string;
   borderColor?: string;
+  hideBorder?: boolean;
+  halo?: boolean;
   textColor?: string;
   lineStyle?: BranchLineStyle;
   customWidth?: number;
@@ -112,6 +134,9 @@ export interface SerializedVisualData {
   theme?: ThemeId;
   defaultLineStyle?: BranchLineStyle;
   backgroundColor?: string;
+  colorScheme?: MapColorScheme;
+  flatStyle?: boolean;
+  maxDepth?: number;
   nodes?: Record<string, NodeVisualMeta>;
   connections?: NodeConnection[];
 }
@@ -141,13 +166,19 @@ export interface PureNodeSettings {
   defaultShape: NodeShape;
   defaultLineStyle: BranchLineStyle;
   showBackgroundDots: boolean;
+  showBranchCounts: boolean;
+  showOutlineGuides: boolean;
+  hideCompletedTasks: boolean;
   autoOpenPureNode: boolean;
   mindMapsFolder: string;
   showOutlineByDefault: boolean;
+  outlineWidth?: number;
+  outlineColor?: string;
   showInspectorByDefault: boolean;
   aiProvider: AiProvider;
   aiApiKey: string;
   aiModel: string;
+  aiSkills?: PureAiSkill[];
 }
 
 export const DEFAULT_SETTINGS: PureNodeSettings = {
@@ -156,6 +187,9 @@ export const DEFAULT_SETTINGS: PureNodeSettings = {
   defaultShape: "rounded",
   defaultLineStyle: "tapered",
   showBackgroundDots: true,
+  showBranchCounts: true,
+  showOutlineGuides: false,
+  hideCompletedTasks: false,
   autoOpenPureNode: true,
   mindMapsFolder: "",
   showOutlineByDefault: false,

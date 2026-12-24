@@ -18,24 +18,88 @@ function stripMarkdownForMeasure(text: string): string {
     .replace(/\[\[([^\]]+)\]\]/g, "$1");
 }
 
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (measureCtx) return measureCtx;
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  measureCtx = c.getContext("2d");
+  return measureCtx;
+}
+
+function measureWrappedText(
+  text: string,
+  font: string,
+  maxWidth: number,
+  fallbackCharW: number
+): { width: number; lines: number } {
+  const ctx = getMeasureCtx();
+  const measureStr = (s: string): number =>
+    ctx ? ctx.measureText(s).width : s.length * fallbackCharW;
+
+  if (ctx) ctx.font = font;
+
+  const paragraphs = text.split(/\r?\n/);
+  let widest = 0;
+  let totalLines = 0;
+
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      totalLines += 1;
+      continue;
+    }
+    let curLine = "";
+    for (const word of words) {
+      const candidate = curLine ? `${curLine} ${word}` : word;
+      const w = measureStr(candidate);
+      if (curLine && w > maxWidth) {
+        widest = Math.max(widest, measureStr(curLine));
+        totalLines += 1;
+        curLine = word;
+      } else {
+        curLine = candidate;
+      }
+    }
+    if (curLine) {
+      const cw = measureStr(curLine);
+      if (cw > maxWidth) {
+        totalLines += Math.ceil(cw / maxWidth);
+        widest = Math.max(widest, maxWidth);
+      } else {
+        totalLines += 1;
+        widest = Math.max(widest, cw);
+      }
+    }
+  }
+
+  return {
+    width: Math.max(28, Math.ceil(widest)),
+    lines: Math.max(1, totalLines)
+  };
+}
+
 export function measureNodeSize(node: MindNode, depth: number): { width: number; height: number } {
   const plain = stripMarkdownForMeasure(node.text || "Topic");
   const isRoot = depth === 0;
   const isMain = depth === 1;
-  const charW = isRoot ? 9.4 : isMain ? 8.3 : 7.6;
-  const lineH = isRoot ? 24 : isMain ? 21 : 19;
-  const padX = isRoot ? 34 : isMain ? 26 : 20;
-  const padY = isRoot ? 18 : isMain ? 14 : 10;
+  const font = isRoot
+    ? "700 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    : "500 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  const fallbackCharW = isRoot ? 8.8 : 7.3;
+  const lineH = isRoot ? 22 : 18.5;
+  const padX = isRoot ? 30 : isMain ? 24 : 20;
+  const padY = isRoot ? 15 : isMain ? 12 : 10;
   const extraTask = node.isTask ? 22 : 0;
-  const maxTextW = isRoot ? 260 : 230;
+  const maxTextW = isRoot ? 250 : 220;
 
-  const rawTextW = Math.max(36, plain.length * charW);
-  const lines = Math.max(1, Math.ceil(rawTextW / maxTextW));
-  const contentW = Math.min(maxTextW, rawTextW);
+  const measured = measureWrappedText(plain, font, maxTextW, fallbackCharW);
   const tagBonus = node.visualTags && node.visualTags.length > 0 ? 18 : 0;
 
-  let width = Math.round(Math.max(isRoot ? 110 : 72, contentW + padX + extraTask));
-  let height = Math.round(Math.max(isRoot ? 46 : 32, lines * lineH + padY + tagBonus));
+  // Add tiny 4px safety buffer so subpixel font variance never triggers unexpected wrap
+  let width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + 4));
+  let height = Math.round(Math.max(isRoot ? 40 : 30, measured.lines * lineH + padY + tagBonus));
 
   if (node.style.customWidth || node.style.customHeight) {
     const cw = Math.round(Math.max(56, node.style.customWidth ?? width));
@@ -55,6 +119,14 @@ export function measureNodeSize(node: MindNode, depth: number): { width: number;
     const d = Math.round(Math.max(width * 1.2, height * 2.1, isRoot ? 132 : 94));
     return { width: d, height: d };
   }
+  if (node.style.shape === "diamond") {
+    width = Math.round(Math.max(width * 1.42 + 24, 110));
+    height = Math.round(Math.max(height * 1.55 + 22, 68));
+  }
+  if (node.style.shape === "honeycomb") {
+    const d = Math.round(Math.max(width + 26, height + 30, isRoot ? 120 : 88));
+    return { width: d, height: d };
+  }
   if (node.style.shape === "cloud") {
     width += 18;
     height += 16;
@@ -63,21 +135,83 @@ export function measureNodeSize(node: MindNode, depth: number): { width: number;
   return { width, height };
 }
 
-export function countDescendants(node: MindNode): number {
+/**
+ * Returns true if a node should be hidden when "Hide Completed Tasks" is active:
+ * - Root nodes are never hidden.
+ * - Completed tasks (`isTask && taskChecked`) are hidden; incomplete tasks stay visible.
+ * - Non-task container nodes are hidden if they have children and every child is hidden
+ *   (i.e. all tasks in that branch are complete).
+ */
+export function isNodeHiddenByCompletedFilter(
+  node: MindNode,
+  isRoot = false
+): boolean {
+  if (isRoot) return false;
+  if (node.isTask) {
+    return Boolean(node.taskChecked);
+  }
+  if (node.children.length === 0) return false;
+  return node.children.every((child) => isNodeHiddenByCompletedFilter(child, false));
+}
+
+export function getVisibleChildren(
+  node: MindNode,
+  hideCompletedTasks: boolean
+): MindNode[] {
+  if (!hideCompletedTasks) return node.children;
+  return node.children.filter((child) => !isNodeHiddenByCompletedFilter(child, false));
+}
+
+export function countDescendants(
+  node: MindNode,
+  hideCompletedTasks = false
+): number {
   let count = 0;
-  for (const child of node.children) {
-    count += 1 + countDescendants(child);
+  for (const child of getVisibleChildren(node, hideCompletedTasks)) {
+    count += 1 + countDescendants(child, hideCompletedTasks);
   }
   return count;
 }
 
+export function getDocumentMaxDepth(roots: MindNode[]): number {
+  let maxD = 1;
+  const walk = (node: MindNode, level: number) => {
+    if (level > maxD) maxD = level;
+    for (const child of node.children) walk(child, level + 1);
+  };
+  for (const r of roots) walk(r, 1);
+  return maxD;
+}
+
 export function computeLayout(
   doc: MindMapDocument,
-  theme: ThemeVariant
+  theme: ThemeVariant,
+  expandedOverrideIds?: Set<string>,
+  hideCompletedTasks = false
 ): { boxes: LayoutNodeBox[]; boxMap: Map<string, LayoutNodeBox> } {
   const boxes: LayoutNodeBox[] = [];
   const boxMap = new Map<string, LayoutNodeBox>();
   const sizeCache = new Map<string, { width: number; height: number }>();
+  const maxDepth = doc.maxDepth && doc.maxDepth > 0 ? doc.maxDepth : 0;
+  const getChildren = (n: MindNode) => getVisibleChildren(n, hideCompletedTasks);
+  const countVisible = (n: MindNode) => countDescendants(n, hideCompletedTasks);
+
+  // Build set of all node IDs inside any explicitly expanded branch override
+  const unclippedIds = new Set<string>();
+  if (expandedOverrideIds && expandedOverrideIds.size > 0) {
+    const markSubtree = (n: MindNode, active: boolean) => {
+      const nextActive = active || expandedOverrideIds.has(n.id);
+      if (nextActive) unclippedIds.add(n.id);
+      for (const c of getChildren(n)) markSubtree(c, nextActive);
+    };
+    for (const r of doc.roots) markSubtree(r, false);
+  }
+
+  const isFolded = (node: MindNode, depth: number): boolean => {
+    if (node.collapsed) return true;
+    if (maxDepth > 0 && depth + 1 >= maxDepth && !unclippedIds.has(node.id)) return true;
+    return false;
+  };
 
   const getSize = (node: MindNode, depth: number) => {
     let s = sizeCache.get(node.id);
@@ -98,26 +232,28 @@ export function computeLayout(
     const rootBoxes: LayoutNodeBox[] = [];
 
     if (doc.layout === "vertical") {
-      layoutVerticalTree(root, originX, originY, theme, getSize, rootBoxes);
+      layoutVerticalTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     } else if (doc.layout === "radial") {
-      layoutRadialTree(root, originX, originY, theme, getSize, rootBoxes);
+      layoutRadialTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
+    } else if (doc.layout === "timeline") {
+      layoutTimelineTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     } else {
-      layoutHorizontalTree(root, doc.layout, originX, originY, theme, getSize, rootBoxes);
+      layoutHorizontalTree(root, doc.layout, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     }
 
     // Apply per-node manualOffset recursively (dragging a parent moves its subtree cleanly)
     const offsetById = new Map<string, { dx: number; dy: number }>();
-    const accumulateOffsets = (node: MindNode, accDx: number, accDy: number) => {
+    const accumulateOffsets = (node: MindNode, depth: number, accDx: number, accDy: number) => {
       const dx = accDx + (node.manualOffset?.dx ?? 0);
       const dy = accDy + (node.manualOffset?.dy ?? 0);
       offsetById.set(node.id, { dx, dy });
-      if (!node.collapsed) {
-        for (const child of node.children) {
-          accumulateOffsets(child, dx, dy);
+      if (!isFolded(node, depth)) {
+        for (const child of getChildren(node)) {
+          accumulateOffsets(child, depth + 1, dx, dy);
         }
       }
     };
-    accumulateOffsets(root, 0, 0);
+    accumulateOffsets(root, 0, 0, 0);
 
     let maxY = originY;
     for (const box of rootBoxes) {
@@ -148,10 +284,15 @@ function layoutHorizontalTree(
   originY: number,
   theme: ThemeVariant,
   getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
   out: LayoutNodeBox[]
 ): void {
   const rootSize = getSize(root, 0);
   const rootColor = root.style.branchColor || theme.rootBorder;
+  const rootFolded = isFolded(root, 0);
+  const rootChildren = getChildren(root);
 
   out.push({
     node: root,
@@ -164,15 +305,15 @@ function layoutHorizontalTree(
     height: rootSize.height,
     color: rootColor,
     side: "center",
-    hiddenCount: root.collapsed ? countDescendants(root) : 0
+    hiddenCount: rootFolded ? countVisible(root) : 0
   });
 
-  if (root.collapsed || root.children.length === 0) return;
+  if (rootFolded || rootChildren.length === 0) return;
 
   const rightChildren: Array<{ node: MindNode; color: string }> = [];
   const leftChildren: Array<{ node: MindNode; color: string }> = [];
 
-  root.children.forEach((child, idx) => {
+  rootChildren.forEach((child, idx) => {
     const paletteColor = theme.branchPalette[idx % theme.branchPalette.length];
     const color = child.style.branchColor || paletteColor;
 
@@ -195,15 +336,17 @@ function layoutHorizontalTree(
 
   const subtreeHeight = (node: MindNode, depth: number): number => {
     const s = getSize(node, depth);
-    if (node.collapsed || node.children.length === 0) {
-      return s.height;
+    const ownH = s.height + (node.style.halo ? 20 : 0);
+    const kids = getChildren(node);
+    if (isFolded(node, depth) || kids.length === 0) {
+      return ownH;
     }
     let total = 0;
-    for (let i = 0; i < node.children.length; i++) {
-      total += subtreeHeight(node.children[i], depth + 1);
+    for (let i = 0; i < kids.length; i++) {
+      total += subtreeHeight(kids[i], depth + 1);
       if (i > 0) total += V_GAP;
     }
-    return Math.max(s.height, total);
+    return Math.max(ownH, total);
   };
 
   const placeSubtree = (
@@ -222,6 +365,8 @@ function layoutHorizontalTree(
         ? parentEdgeX + H_GAP + s.width / 2
         : parentEdgeX - H_GAP - s.width / 2;
 
+    const folded = isFolded(node, depth);
+    const kids = getChildren(node);
     out.push({
       node,
       parentId,
@@ -233,21 +378,21 @@ function layoutHorizontalTree(
       height: s.height,
       color,
       side,
-      hiddenCount: node.collapsed ? countDescendants(node) : 0
+      hiddenCount: folded ? countVisible(node) : 0
     });
 
-    if (node.collapsed || node.children.length === 0) return;
+    if (folded || kids.length === 0) return;
 
-    const childHeights = node.children.map((c) => subtreeHeight(c, depth + 1));
+    const childHeights = kids.map((c) => subtreeHeight(c, depth + 1));
     const totalH =
-      childHeights.reduce((a, b) => a + b, 0) + V_GAP * (node.children.length - 1);
+      childHeights.reduce((a, b) => a + b, 0) + V_GAP * (kids.length - 1);
     let curY = centerY - totalH / 2;
     const edgeX = side === "right" ? x + s.width / 2 : x - s.width / 2;
 
-    for (let i = 0; i < node.children.length; i++) {
+    for (let i = 0; i < kids.length; i++) {
       const ch = childHeights[i];
       placeSubtree(
-        node.children[i],
+        kids[i],
         node.id,
         depth + 1,
         side,
@@ -294,17 +439,22 @@ function layoutVerticalTree(
   originY: number,
   theme: ThemeVariant,
   getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
   out: LayoutNodeBox[]
 ): void {
   const subtreeWidth = (node: MindNode, depth: number): number => {
     const s = getSize(node, depth);
-    if (node.collapsed || node.children.length === 0) return s.width;
+    const ownW = s.width + (node.style.halo ? 20 : 0);
+    const kids = getChildren(node);
+    if (isFolded(node, depth) || kids.length === 0) return ownW;
     let total = 0;
-    for (let i = 0; i < node.children.length; i++) {
-      total += subtreeWidth(node.children[i], depth + 1);
+    for (let i = 0; i < kids.length; i++) {
+      total += subtreeWidth(kids[i], depth + 1);
       if (i > 0) total += VERTICAL_H_GAP;
     }
-    return Math.max(s.width, total);
+    return Math.max(ownW, total);
   };
 
   const place = (
@@ -318,6 +468,8 @@ function layoutVerticalTree(
     const s = getSize(node, depth);
     const y = topY + s.height / 2;
     const color = node.style.branchColor || inheritedColor;
+    const folded = isFolded(node, depth);
+    const kids = getChildren(node);
 
     out.push({
       node,
@@ -330,23 +482,23 @@ function layoutVerticalTree(
       height: s.height,
       color,
       side: "center",
-      hiddenCount: node.collapsed ? countDescendants(node) : 0
+      hiddenCount: folded ? countVisible(node) : 0
     });
 
-    if (node.collapsed || node.children.length === 0) return;
+    if (folded || kids.length === 0) return;
 
-    const widths = node.children.map((c) => subtreeWidth(c, depth + 1));
-    const totalW = widths.reduce((a, b) => a + b, 0) + VERTICAL_H_GAP * (node.children.length - 1);
+    const widths = kids.map((c) => subtreeWidth(c, depth + 1));
+    const totalW = widths.reduce((a, b) => a + b, 0) + VERTICAL_H_GAP * (kids.length - 1);
     let curX = centerX - totalW / 2;
     const nextTopY = y + s.height / 2 + VERTICAL_V_GAP;
 
-    for (let i = 0; i < node.children.length; i++) {
+    for (let i = 0; i < kids.length; i++) {
       const w = widths[i];
       const childColor =
         depth === 0
-          ? node.children[i].style.branchColor || theme.branchPalette[i % theme.branchPalette.length]
+          ? kids[i].style.branchColor || theme.branchPalette[i % theme.branchPalette.length]
           : color;
-      place(node.children[i], node.id, depth + 1, curX + w / 2, nextTopY, childColor);
+      place(kids[i], node.id, depth + 1, curX + w / 2, nextTopY, childColor);
       curX += w + VERTICAL_H_GAP;
     }
   };
@@ -360,9 +512,14 @@ function layoutRadialTree(
   originY: number,
   theme: ThemeVariant,
   getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
   out: LayoutNodeBox[]
 ): void {
   const rootSize = getSize(root, 0);
+  const rootFolded = isFolded(root, 0);
+  const rootChildren = getChildren(root);
   out.push({
     node: root,
     parentId: null,
@@ -374,67 +531,270 @@ function layoutRadialTree(
     height: rootSize.height,
     color: root.style.branchColor || theme.rootBorder,
     side: "center",
-    hiddenCount: root.collapsed ? countDescendants(root) : 0
+    hiddenCount: rootFolded ? countVisible(root) : 0
   });
 
-  if (root.collapsed || root.children.length === 0) return;
+  if (rootFolded || rootChildren.length === 0) return;
 
-  const weight = (node: MindNode): number => {
-    if (node.collapsed || node.children.length === 0) return 1;
-    return node.children.reduce((sum, c) => sum + weight(c), 0);
+  const weight = (node: MindNode, depth: number): number => {
+    const kids = getChildren(node);
+    if (isFolded(node, depth) || kids.length === 0) return 1;
+    return kids.reduce((sum, c) => sum + weight(c, depth + 1), 0);
   };
 
-  const placeRadial = (
+  interface RadialPending {
+    node: MindNode;
+    parentId: string;
+    depth: number;
+    midAngle: number;
+    width: number;
+    height: number;
+    color: string;
+    side: "left" | "right";
+    hiddenCount: number;
+  }
+
+  const byDepth = new Map<number, RadialPending[]>();
+  let maxDepth = 0;
+
+  const collectRadial = (
     node: MindNode,
     parentId: string,
     depth: number,
     angleStart: number,
     angleEnd: number,
-    radius: number,
     inheritedColor: string
   ) => {
     const midAngle = (angleStart + angleEnd) / 2;
     const s = getSize(node, depth);
-    const x = originX + Math.cos(midAngle) * radius;
-    const y = originY + Math.sin(midAngle) * radius;
     const color = node.style.branchColor || inheritedColor;
     const side: "left" | "right" = Math.cos(midAngle) >= 0 ? "right" : "left";
+    const folded = isFolded(node, depth);
+    const kids = getChildren(node);
+
+    if (depth > maxDepth) maxDepth = depth;
+    let bucket = byDepth.get(depth);
+    if (!bucket) {
+      bucket = [];
+      byDepth.set(depth, bucket);
+    }
+    bucket.push({
+      node,
+      parentId,
+      depth,
+      midAngle,
+      width: s.width,
+      height: s.height,
+      color,
+      side,
+      hiddenCount: folded ? countVisible(node) : 0
+    });
+
+    if (folded || kids.length === 0) return;
+
+    const totalW = kids.reduce((acc, c) => acc + weight(c, depth + 1), 0);
+    let curAngle = angleStart;
+
+    for (const child of kids) {
+      const span = ((angleEnd - angleStart) * weight(child, depth + 1)) / totalW;
+      collectRadial(child, node.id, depth + 1, curAngle, curAngle + span, color);
+      curAngle += span;
+    }
+  };
+
+  const totalWeight = rootChildren.reduce((acc, c) => acc + weight(c, 1), 0);
+  let curAngle = -Math.PI / 2;
+
+  rootChildren.forEach((child, idx) => {
+    const span = (Math.PI * 2 * weight(child, 1)) / totalWeight;
+    const color = child.style.branchColor || theme.branchPalette[idx % theme.branchPalette.length];
+    collectRadial(child, root.id, 1, curAngle, curAngle + span, color);
+    curAngle += span;
+  });
+
+  const RADIAL_PAD = 18;
+  const ringRadius: number[] = [0];
+  const radialExtent = (w: number, h: number, angle: number): number =>
+    Math.abs(Math.cos(angle)) * (w / 2) + Math.abs(Math.sin(angle)) * (h / 2);
+
+  for (let d = 1; d <= maxDepth; d++) {
+    const items = byDepth.get(d) ?? [];
+    let r: number;
+    if (d === 1) {
+      r = Math.max(210, rootSize.width * 0.95);
+    } else {
+      const prevItems = byDepth.get(d - 1) ?? [];
+      const maxPrevExt = prevItems.reduce(
+        (m, it) => Math.max(m, radialExtent(it.width, it.height, it.midAngle)),
+        0
+      );
+      const maxCurrExt = items.reduce(
+        (m, it) => Math.max(m, radialExtent(it.width, it.height, it.midAngle)),
+        0
+      );
+      r = ringRadius[d - 1] + Math.max(175, maxPrevExt + maxCurrExt + 36);
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        const dCos = Math.abs(Math.cos(a.midAngle) - Math.cos(b.midAngle));
+        const dSin = Math.abs(Math.sin(a.midAngle) - Math.sin(b.midAngle));
+        const reqX = dCos > 1e-4 ? ((a.width + b.width) / 2 + RADIAL_PAD) / dCos : Infinity;
+        const reqY = dSin > 1e-4 ? ((a.height + b.height) / 2 + RADIAL_PAD) / dSin : Infinity;
+        const needed = Math.min(reqX, reqY);
+        if (Number.isFinite(needed) && needed > r) {
+          r = needed;
+        }
+      }
+    }
+
+    ringRadius[d] = r;
+
+    for (const item of items) {
+      out.push({
+        node: item.node,
+        parentId: item.parentId,
+        rootId: root.id,
+        depth: item.depth,
+        x: originX + Math.cos(item.midAngle) * r,
+        y: originY + Math.sin(item.midAngle) * r,
+        width: item.width,
+        height: item.height,
+        color: item.color,
+        side: item.side,
+        hiddenCount: item.hiddenCount
+      });
+    }
+  }
+}
+
+function layoutTimelineTree(
+  root: MindNode,
+  originX: number,
+  originY: number,
+  theme: ThemeVariant,
+  getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
+  out: LayoutNodeBox[]
+): void {
+  const rootSize = getSize(root, 0);
+  const rootFolded = isFolded(root, 0);
+  const milestones = getChildren(root);
+
+  out.push({
+    node: root,
+    parentId: null,
+    rootId: root.id,
+    depth: 0,
+    x: originX,
+    y: originY,
+    width: rootSize.width,
+    height: rootSize.height,
+    color: root.style.branchColor || theme.rootBorder,
+    side: "center",
+    hiddenCount: rootFolded ? countVisible(root) : 0
+  });
+
+  if (rootFolded || milestones.length === 0) return;
+
+  const subtreeWidth = (node: MindNode, depth: number): number => {
+    const s = getSize(node, depth);
+    const kids = getChildren(node);
+    if (isFolded(node, depth) || kids.length === 0) return s.width;
+    let total = 0;
+    for (let i = 0; i < kids.length; i++) {
+      total += subtreeWidth(kids[i], depth + 1);
+      if (i > 0) total += 20;
+    }
+    return Math.max(s.width, total);
+  };
+
+  const placeSubBranch = (
+    node: MindNode,
+    parentId: string,
+    depth: number,
+    centerX: number,
+    edgeY: number,
+    dir: -1 | 1,
+    inheritedColor: string
+  ) => {
+    const s = getSize(node, depth);
+    const y = dir === -1 ? edgeY - 36 - s.height / 2 : edgeY + 36 + s.height / 2;
+    const color = node.style.branchColor || inheritedColor;
+    const folded = isFolded(node, depth);
+    const kids = getChildren(node);
 
     out.push({
       node,
       parentId,
       rootId: root.id,
       depth,
-      x,
+      x: centerX,
       y,
       width: s.width,
       height: s.height,
       color,
-      side,
-      hiddenCount: node.collapsed ? countDescendants(node) : 0
+      side: "center",
+      hiddenCount: folded ? countVisible(node) : 0
     });
 
-    if (node.collapsed || node.children.length === 0) return;
+    if (folded || kids.length === 0) return;
 
-    const totalW = node.children.reduce((acc, c) => acc + weight(c), 0);
-    const nextRadius = radius + Math.max(175, s.width * 0.85);
-    let curAngle = angleStart;
-
-    for (const child of node.children) {
-      const span = ((angleEnd - angleStart) * weight(child)) / totalW;
-      placeRadial(child, node.id, depth + 1, curAngle, curAngle + span, nextRadius, color);
-      curAngle += span;
+    const widths = kids.map((c) => subtreeWidth(c, depth + 1));
+    const totalW = widths.reduce((a, b) => a + b, 0) + 20 * (kids.length - 1);
+    let curX = centerX - totalW / 2;
+    const nextEdgeY = dir === -1 ? y - s.height / 2 : y + s.height / 2;
+    for (let i = 0; i < kids.length; i++) {
+      const w = widths[i];
+      placeSubBranch(kids[i], node.id, depth + 1, curX + w / 2, nextEdgeY, dir, color);
+      curX += w + 20;
     }
   };
 
-  const totalWeight = root.children.reduce((acc, c) => acc + weight(c), 0);
-  let curAngle = -Math.PI / 2;
-  const ring1Radius = Math.max(210, rootSize.width * 0.95);
+  let curX = originX + rootSize.width / 2 + 76;
+  const WAVE_OFFSET = 78;
 
-  root.children.forEach((child, idx) => {
-    const span = (Math.PI * 2 * weight(child)) / totalWeight;
-    const color = child.style.branchColor || theme.branchPalette[idx % theme.branchPalette.length];
-    placeRadial(child, root.id, 1, curAngle, curAngle + span, ring1Radius, color);
-    curAngle += span;
+  milestones.forEach((m, idx) => {
+    const ms = getSize(m, 1);
+    const subW = subtreeWidth(m, 1);
+    const slotW = Math.max(ms.width, subW * 0.72, 130);
+    const centerX = curX + slotW / 2;
+    const dir: -1 | 1 = idx % 2 === 0 ? -1 : 1;
+    const centerY = originY + dir * WAVE_OFFSET;
+    const color = m.style.branchColor || theme.branchPalette[idx % theme.branchPalette.length];
+    const folded = isFolded(m, 1);
+    const kids = getChildren(m);
+
+    out.push({
+      node: m,
+      parentId: root.id,
+      rootId: root.id,
+      depth: 1,
+      x: centerX,
+      y: centerY,
+      width: ms.width,
+      height: ms.height,
+      color,
+      side: dir === -1 ? "right" : "left",
+      hiddenCount: folded ? countVisible(m) : 0
+    });
+
+    if (!folded && kids.length > 0) {
+      const widths = kids.map((c) => subtreeWidth(c, 2));
+      const totalW = widths.reduce((a, b) => a + b, 0) + 20 * (kids.length - 1);
+      let childX = centerX - totalW / 2;
+      const edgeY = dir === -1 ? centerY - ms.height / 2 : centerY + ms.height / 2;
+      for (let i = 0; i < kids.length; i++) {
+        const w = widths[i];
+        placeSubBranch(kids[i], m.id, 2, childX + w / 2, edgeY, dir, color);
+        childX += w + 20;
+      }
+    }
+
+    curX += slotW + 44;
   });
 }
