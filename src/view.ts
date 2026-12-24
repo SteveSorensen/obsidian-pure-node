@@ -765,7 +765,7 @@ export class PureNodeView extends TextFileView {
           } else if (this.selectedNodeId) {
             this.connectSourceId = this.selectedNodeId;
           } else {
-            new Notice("Select a node first to start a connection.");
+            new Notice("Select a node first to start a connection.", 0);
           }
           this.renderAll();
         })
@@ -2596,11 +2596,6 @@ export class PureNodeView extends TextFileView {
             }
           }
         });
-        new Notice(
-          result.nodes.length > 0
-            ? `Added ${result.nodes.length} AI branch${result.nodes.length === 1 ? "" : "es"}.`
-            : "Updated node note with AI."
-        );
       }
     );
     modal.open();
@@ -4251,7 +4246,7 @@ export class PureNodeView extends TextFileView {
 
     const existing = this.app.vault.getAbstractFileByPath(targetPath);
     if (existing && existing !== file) {
-      new Notice(`Could not rename file: "${sanitized}.${ext}" already exists.`);
+      new Notice(`Could not rename file: "${sanitized}.${ext}" already exists.`, 0);
       return;
     }
 
@@ -4267,7 +4262,7 @@ export class PureNodeView extends TextFileView {
       await this.app.fileManager.renameFile(file, targetPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      new Notice(`Could not rename file: ${msg}`);
+      new Notice(`Could not rename file: ${msg}`, 0);
     } finally {
       window.setTimeout(() => {
         this.isSavingInternally = false;

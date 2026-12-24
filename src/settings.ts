@@ -398,7 +398,7 @@ export class PureNodeSettingTab extends PluginSettingTab {
                       statusEl.setText(res.message);
                       statusEl.toggleClass("is-ok", res.ok);
                       statusEl.toggleClass("is-err", !res.ok);
-                      new Notice(res.ok ? res.message : `AI test failed: ${res.message}`, 4000);
+                      if (!res.ok) new Notice(`AI test failed: ${res.message}`, 0);
                     })();
                   })
               );

@@ -54,7 +54,7 @@ export default class PureNodePlugin extends Plugin {
       callback: async () => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") {
-          new Notice("Open a Markdown note first.");
+          new Notice("Open a Markdown note first.", 0);
           return;
         }
         const content = await this.app.vault.read(file);
