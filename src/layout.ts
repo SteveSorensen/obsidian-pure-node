@@ -88,11 +88,16 @@ function getInterfaceFontFamily(): string {
   return "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 }
 
-export function measureNodeSize(node: MindNode, depth: number): { width: number; height: number } {
+export function measureNodeSize(
+  node: MindNode,
+  depth: number,
+  cachedFontFamily?: string,
+  extraWidth = 0
+): { width: number; height: number } {
   const plain = stripMarkdownForMeasure(node.text || "Topic");
   const isRoot = depth === 0;
   const isMain = depth === 1;
-  const family = getInterfaceFontFamily();
+  const family = cachedFontFamily ?? getInterfaceFontFamily();
   const font = isRoot ? `700 16px ${family}` : `500 13.5px ${family}`;
   const fallbackCharW = isRoot ? 8.8 : 7.3;
   const lineH = isRoot ? 22 : 18.5;
@@ -105,7 +110,7 @@ export function measureNodeSize(node: MindNode, depth: number): { width: number;
   const tagBonus = node.visualTags && node.visualTags.length > 0 ? 18 : 0;
 
   // Add tiny 4px safety buffer so subpixel font variance never triggers unexpected wrap
-  let width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + 4));
+  let width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + extraWidth + 4));
   let height = Math.round(Math.max(isRoot ? 40 : 30, measured.lines * lineH + padY + tagBonus));
 
   if (node.style.customWidth || node.style.customHeight) {
@@ -194,14 +199,52 @@ export function computeLayout(
   doc: MindMapDocument,
   theme: ThemeVariant,
   expandedOverrideIds?: Set<string>,
-  hideCompletedTasks = false
+  hideCompletedTasks = false,
+  showBranchCounts = true
 ): { boxes: LayoutNodeBox[]; boxMap: Map<string, LayoutNodeBox> } {
   const boxes: LayoutNodeBox[] = [];
   const boxMap = new Map<string, LayoutNodeBox>();
   const sizeCache = new Map<string, { width: number; height: number }>();
+  const hiddenCache = new Map<string, boolean>();
+  const visibleChildrenCache = new Map<string, MindNode[]>();
+  const descCountCache = new Map<string, number>();
+  const fontFamily = getInterfaceFontFamily();
   const maxDepth = doc.maxDepth && doc.maxDepth > 0 ? doc.maxDepth : 0;
-  const getChildren = (n: MindNode) => getVisibleChildren(n, hideCompletedTasks);
-  const countVisible = (n: MindNode) => countDescendants(n, hideCompletedTasks);
+
+  const isHidden = (n: MindNode): boolean => {
+    if (!hideCompletedTasks) return false;
+    const cached = hiddenCache.get(n.id);
+    if (cached !== undefined) return cached;
+    let hidden = false;
+    if (n.isTask) {
+      hidden = Boolean(n.taskChecked);
+    } else if (n.children.length > 0) {
+      hidden = n.children.every((child) => isHidden(child));
+    }
+    hiddenCache.set(n.id, hidden);
+    return hidden;
+  };
+
+  const getChildren = (n: MindNode): MindNode[] => {
+    if (!hideCompletedTasks) return n.children;
+    let kids = visibleChildrenCache.get(n.id);
+    if (!kids) {
+      kids = n.children.filter((child) => !isHidden(child));
+      visibleChildrenCache.set(n.id, kids);
+    }
+    return kids;
+  };
+
+  const countVisible = (n: MindNode): number => {
+    const cached = descCountCache.get(n.id);
+    if (cached !== undefined) return cached;
+    let count = 0;
+    for (const child of getChildren(n)) {
+      count += 1 + countVisible(child);
+    }
+    descCountCache.set(n.id, count);
+    return count;
+  };
 
   // Build set of all node IDs inside any explicitly expanded branch override
   const unclippedIds = new Set<string>();
@@ -223,7 +266,9 @@ export function computeLayout(
   const getSize = (node: MindNode, depth: number) => {
     let s = sizeCache.get(node.id);
     if (!s) {
-      s = measureNodeSize(node, depth);
+      const hasCountBadge =
+        showBranchCounts && depth > 0 && isFolded(node, depth) && getChildren(node).length > 0;
+      s = measureNodeSize(node, depth, fontFamily, hasCountBadge ? 24 : 0);
       sizeCache.set(node.id, s);
     }
     return s;
@@ -341,11 +386,15 @@ function layoutHorizontalTree(
     }
   });
 
+  const subtreeHeightCache = new Map<string, number>();
   const subtreeHeight = (node: MindNode, depth: number): number => {
+    const cached = subtreeHeightCache.get(node.id);
+    if (cached !== undefined) return cached;
     const s = getSize(node, depth);
     const ownH = s.height + (node.style.halo ? 20 : 0);
     const kids = getChildren(node);
     if (isFolded(node, depth) || kids.length === 0) {
+      subtreeHeightCache.set(node.id, ownH);
       return ownH;
     }
     let total = 0;
@@ -353,7 +402,9 @@ function layoutHorizontalTree(
       total += subtreeHeight(kids[i], depth + 1);
       if (i > 0) total += V_GAP;
     }
-    return Math.max(ownH, total);
+    const res = Math.max(ownH, total);
+    subtreeHeightCache.set(node.id, res);
+    return res;
   };
 
   const placeSubtree = (
@@ -451,17 +502,25 @@ function layoutVerticalTree(
   countVisible: (n: MindNode) => number,
   out: LayoutNodeBox[]
 ): void {
+  const subtreeWidthCache = new Map<string, number>();
   const subtreeWidth = (node: MindNode, depth: number): number => {
+    const cached = subtreeWidthCache.get(node.id);
+    if (cached !== undefined) return cached;
     const s = getSize(node, depth);
     const ownW = s.width + (node.style.halo ? 20 : 0);
     const kids = getChildren(node);
-    if (isFolded(node, depth) || kids.length === 0) return ownW;
+    if (isFolded(node, depth) || kids.length === 0) {
+      subtreeWidthCache.set(node.id, ownW);
+      return ownW;
+    }
     let total = 0;
     for (let i = 0; i < kids.length; i++) {
       total += subtreeWidth(kids[i], depth + 1);
       if (i > 0) total += VERTICAL_H_GAP;
     }
-    return Math.max(ownW, total);
+    const res = Math.max(ownW, total);
+    subtreeWidthCache.set(node.id, res);
+    return res;
   };
 
   const place = (
@@ -543,10 +602,16 @@ function layoutRadialTree(
 
   if (rootFolded || rootChildren.length === 0) return;
 
+  const weightCache = new Map<string, number>();
   const weight = (node: MindNode, depth: number): number => {
+    const cached = weightCache.get(node.id);
+    if (cached !== undefined) return cached;
     const kids = getChildren(node);
-    if (isFolded(node, depth) || kids.length === 0) return 1;
-    return kids.reduce((sum, c) => sum + weight(c, depth + 1), 0);
+    const res = isFolded(node, depth) || kids.length === 0
+      ? 1
+      : kids.reduce((sum, c) => sum + weight(c, depth + 1), 0);
+    weightCache.set(node.id, res);
+    return res;
   };
 
   interface RadialPending {
@@ -708,16 +773,24 @@ function layoutTimelineTree(
 
   if (rootFolded || milestones.length === 0) return;
 
+  const subtreeWidthCache = new Map<string, number>();
   const subtreeWidth = (node: MindNode, depth: number): number => {
+    const cached = subtreeWidthCache.get(node.id);
+    if (cached !== undefined) return cached;
     const s = getSize(node, depth);
     const kids = getChildren(node);
-    if (isFolded(node, depth) || kids.length === 0) return s.width;
+    if (isFolded(node, depth) || kids.length === 0) {
+      subtreeWidthCache.set(node.id, s.width);
+      return s.width;
+    }
     let total = 0;
     for (let i = 0; i < kids.length; i++) {
       total += subtreeWidth(kids[i], depth + 1);
       if (i > 0) total += 20;
     }
-    return Math.max(s.width, total);
+    const res = Math.max(s.width, total);
+    subtreeWidthCache.set(node.id, res);
+    return res;
   };
 
   const placeSubBranch = (

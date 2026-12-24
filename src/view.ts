@@ -20,7 +20,6 @@ import {
 import {
   computeLayout,
   getDocumentMaxDepth,
-  getVisibleChildren,
   isNodeHiddenByCompletedFilter
 } from "./layout";
 import {
@@ -637,10 +636,12 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks)
+      Boolean(this.plugin.settings.hideCompletedTasks),
+      this.plugin.settings.showBranchCounts !== false
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
+    this.rootEl.toggleClass("is-large-map", this.boxes.length > 80);
 
     this.renderEdgeToggles();
     this.renderFloatingActions();
@@ -1158,8 +1159,7 @@ export class PureNodeView extends TextFileView {
       void (async () => {
         this.plugin.settings.showBranchCounts = this.plugin.settings.showBranchCounts === false;
         await this.plugin.saveSettings();
-        this.stageEl.toggleClass("pn-hide-counts", this.plugin.settings.showBranchCounts === false);
-        this.renderViewPopover();
+        this.renderAll();
       })();
     });
 
@@ -1353,6 +1353,10 @@ export class PureNodeView extends TextFileView {
 
     const focusedIds = this.getFocusedNodeIds();
     const isVertical = this.doc.layout === "vertical";
+    const parentIdsWithBoxes = new Set<string>();
+    for (const b of this.boxes) {
+      if (b.parentId) parentIdsWithBoxes.add(b.parentId);
+    }
 
     const defs = document.createElementNS(SVG_NS, "defs");
     const marker = document.createElementNS(SVG_NS, "marker");
@@ -1678,8 +1682,7 @@ export class PureNodeView extends TextFileView {
       }
 
       // Fold/Unfold button on nodes with children
-      const hasChildren =
-        getVisibleChildren(box.node, Boolean(this.plugin.settings.hideCompletedTasks)).length > 0;
+      const hasChildren = box.hiddenCount > 0 || parentIdsWithBoxes.has(box.node.id);
       if (hasChildren) {
         const isFoldedNow = box.hiddenCount > 0;
         const foldBtn = nodeEl.createEl("button", {
@@ -1881,19 +1884,43 @@ export class PureNodeView extends TextFileView {
       });
     };
 
+    const hideCompleted = Boolean(this.plugin.settings.hideCompletedTasks);
+    const outlineHiddenCache = new Map<string, boolean>();
+    const outlineVisibleChildrenCache = new Map<string, MindNode[]>();
+    const isOutlineHidden = (n: MindNode, isRoot: boolean): boolean => {
+      if (!hideCompleted || isRoot) return false;
+      const cached = outlineHiddenCache.get(n.id);
+      if (cached !== undefined) return cached;
+      let hidden = false;
+      if (n.isTask) {
+        hidden = Boolean(n.taskChecked);
+      } else if (n.children.length > 0) {
+        hidden = n.children.every((child) => isOutlineHidden(child, false));
+      }
+      outlineHiddenCache.set(n.id, hidden);
+      return hidden;
+    };
+    const getOutlineVisibleChildren = (n: MindNode): MindNode[] => {
+      if (!hideCompleted) return n.children;
+      let kids = outlineVisibleChildrenCache.get(n.id);
+      if (!kids) {
+        kids = n.children.filter((child) => !isOutlineHidden(child, false));
+        outlineVisibleChildrenCache.set(n.id, kids);
+      }
+      return kids;
+    };
+
     const renderItem = (
       container: HTMLElement,
       node: MindNode,
       depth: number,
-      parent: MindNode | null,
-      index: number
+      parent: MindNode | null
     ) => {
-      const hideCompleted = Boolean(this.plugin.settings.hideCompletedTasks);
-      if (hideCompleted && isNodeHiddenByCompletedFilter(node, depth === 0)) {
+      if (isOutlineHidden(node, depth === 0)) {
         return;
       }
       const branch = container.createDiv({ cls: "pn-outline-branch" });
-      const visibleChildren = getVisibleChildren(node, hideCompleted);
+      const visibleChildren = getOutlineVisibleChildren(node);
       const hasChildren = visibleChildren.length > 0;
 
       const row = branch.createDiv({
@@ -1903,7 +1930,8 @@ export class PureNodeView extends TextFileView {
       });
 
       const isEditingThisOutline = this.editingOutlineNodeId === node.id;
-      if (parent && !isEditingThisOutline) {
+      const isMobile = document.body.classList.contains("is-mobile");
+      if (parent && !isEditingThisOutline && !isMobile) {
         row.draggable = true;
         row.ondragstart = (e) => {
           draggedOutlineId = node.id;
@@ -2021,7 +2049,9 @@ export class PureNodeView extends TextFileView {
         row.onclick = () => {
           const wasSelected = this.selectedNodeId === node.id && this.selectedNodeIds.size === 1;
           this.selectOnly(node.id);
-          this.panToNode(node.id);
+          if (!this.isWholeMapVisible()) {
+            this.panToNode(node.id);
+          }
           if (wasSelected) {
             this.editingOutlineNodeId = node.id;
             this.renderOutline();
@@ -2033,70 +2063,79 @@ export class PureNodeView extends TextFileView {
         label.ondblclick = (e) => {
           e.stopPropagation();
           this.selectOnly(node.id);
-          this.panToNode(node.id);
+          if (!this.isWholeMapVisible()) {
+            this.panToNode(node.id);
+          }
           this.editingOutlineNodeId = node.id;
           this.renderOutline();
         };
       }
 
       if (parent) {
+        const visibleSiblings = getOutlineVisibleChildren(parent);
+        const visibleIdx = visibleSiblings.findIndex((c) => c.id === node.id);
         const actions = row.createDiv({ cls: "pn-outline-actions" });
+        actions.onpointerdown = (e) => e.stopPropagation();
+        actions.onclick = (e) => e.stopPropagation();
+
+        const bindOutlineAction = (
+          btn: HTMLButtonElement,
+          dir: "up" | "down" | "indent" | "outdent"
+        ) => {
+          btn.onpointerdown = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          };
+          btn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.moveNodeInOutline(node.id, dir);
+          };
+        };
 
         const upBtn = actions.createEl("button", {
           cls: "pn-outline-act-btn",
           text: "↑",
-          attr: { title: "Move Up" }
+          attr: { type: "button", title: "Move Up" }
         });
-        upBtn.disabled = index === 0;
-        upBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.moveNodeInOutline(node.id, "up");
-        };
+        upBtn.disabled = visibleIdx <= 0;
+        bindOutlineAction(upBtn, "up");
 
         const downBtn = actions.createEl("button", {
           cls: "pn-outline-act-btn",
           text: "↓",
-          attr: { title: "Move Down" }
+          attr: { type: "button", title: "Move Down" }
         });
-        downBtn.disabled = index === parent.children.length - 1;
-        downBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.moveNodeInOutline(node.id, "down");
-        };
+        downBtn.disabled = visibleIdx < 0 || visibleIdx >= visibleSiblings.length - 1;
+        bindOutlineAction(downBtn, "down");
 
         const outdentBtn = actions.createEl("button", {
           cls: "pn-outline-act-btn",
           text: "←",
-          attr: { title: "Outdent (Promote)" }
+          attr: { type: "button", title: "Outdent (Promote)" }
         });
         outdentBtn.disabled = depth <= 1;
-        outdentBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.moveNodeInOutline(node.id, "outdent");
-        };
+        bindOutlineAction(outdentBtn, "outdent");
 
         const indentBtn = actions.createEl("button", {
           cls: "pn-outline-act-btn",
           text: "→",
-          attr: { title: "Indent (Make Child of Above)" }
+          attr: { type: "button", title: "Indent (Make Child of Above)" }
         });
-        indentBtn.disabled = index === 0;
-        indentBtn.onclick = (e) => {
-          e.stopPropagation();
-          this.moveNodeInOutline(node.id, "indent");
-        };
+        indentBtn.disabled = visibleIdx <= 0;
+        bindOutlineAction(indentBtn, "indent");
       }
 
       if (hasChildren && !node.collapsed) {
         const childrenEl = branch.createDiv({ cls: "pn-outline-children" });
-        node.children.forEach((child, cIdx) => {
-          renderItem(childrenEl, child, depth + 1, node, cIdx);
+        node.children.forEach((child) => {
+          renderItem(childrenEl, child, depth + 1, node);
         });
       }
     };
 
-    this.doc.roots.forEach((root, rIdx) => {
-      renderItem(list, root, 0, null, rIdx);
+    this.doc.roots.forEach((root) => {
+      renderItem(list, root, 0, null);
     });
   }
 
@@ -2107,18 +2146,47 @@ export class PureNodeView extends TextFileView {
     const idx = parent.children.findIndex((c) => c.id === nodeId);
     if (idx < 0) return;
 
-    if (dir === "up" && idx > 0) {
+    this.editingOutlineNodeId = null;
+    const hideCompleted = Boolean(this.plugin.settings.hideCompletedTasks);
+    const isVisibleSibling = (c: MindNode) =>
+      !hideCompleted || !isNodeHiddenByCompletedFilter(c, false);
+
+    if (dir === "up") {
+      let targetIdx = -1;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (isVisibleSibling(parent.children[i])) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx < 0) return;
       this.commitChange(() => {
         const [item] = parent.children.splice(idx, 1);
-        parent.children.splice(idx - 1, 0, item);
+        parent.children.splice(targetIdx, 0, item);
       });
-    } else if (dir === "down" && idx < parent.children.length - 1) {
+    } else if (dir === "down") {
+      let targetIdx = -1;
+      for (let i = idx + 1; i < parent.children.length; i++) {
+        if (isVisibleSibling(parent.children[i])) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx < 0) return;
       this.commitChange(() => {
         const [item] = parent.children.splice(idx, 1);
-        parent.children.splice(idx + 1, 0, item);
+        parent.children.splice(targetIdx, 0, item);
       });
-    } else if (dir === "indent" && idx > 0) {
-      const prevSibling = parent.children[idx - 1];
+    } else if (dir === "indent") {
+      let prevIdx = -1;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (isVisibleSibling(parent.children[i])) {
+          prevIdx = i;
+          break;
+        }
+      }
+      if (prevIdx < 0) return;
+      const prevSibling = parent.children[prevIdx];
       this.commitChange(() => {
         const [item] = parent.children.splice(idx, 1);
         item.manualOffset = undefined;
@@ -3096,7 +3164,8 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks)
+      Boolean(this.plugin.settings.hideCompletedTasks),
+      this.plugin.settings.showBranchCounts !== false
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -3314,7 +3383,8 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks)
+      Boolean(this.plugin.settings.hideCompletedTasks),
+      this.plugin.settings.showBranchCounts !== false
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -4019,7 +4089,8 @@ export class PureNodeView extends TextFileView {
           this.doc,
           theme,
           this.expandedOverrideIds,
-          Boolean(this.plugin.settings.hideCompletedTasks)
+          Boolean(this.plugin.settings.hideCompletedTasks),
+          this.plugin.settings.showBranchCounts !== false
         );
         const autoBox = tempLayout.boxMap.get(newNode.id);
         if (autoBox) {
@@ -4195,11 +4266,12 @@ export class PureNodeView extends TextFileView {
       }
       const theme = getThemeVariant(this.doc.theme, this.isDarkMode());
       const layoutRes = computeLayout(
-      this.doc,
-      theme,
-      this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks)
-    );
+        this.doc,
+        theme,
+        this.expandedOverrideIds,
+        Boolean(this.plugin.settings.hideCompletedTasks),
+        this.plugin.settings.showBranchCounts !== false
+      );
       this.boxes = layoutRes.boxes;
       this.boxMap = layoutRes.boxMap;
       this.renderCanvas(theme);
@@ -4398,6 +4470,22 @@ export class PureNodeView extends TextFileView {
     this.panX = rect.width / 2 - centerX * this.zoom;
     this.panY = rect.height / 2 - centerY * this.zoom;
     this.updateTransform();
+  }
+
+  private isWholeMapVisible(): boolean {
+    if (this.boxes.length === 0) return true;
+    const rect = this.stageEl.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return true;
+    for (const b of this.boxes) {
+      const left = (b.x - b.width / 2) * this.zoom + this.panX;
+      const right = (b.x + b.width / 2) * this.zoom + this.panX;
+      const top = (b.y - b.height / 2) * this.zoom + this.panY;
+      const bottom = (b.y + b.height / 2) * this.zoom + this.panY;
+      if (left < 0 || right > rect.width || top < 0 || bottom > rect.height) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private panToNode(nodeId: string): void {

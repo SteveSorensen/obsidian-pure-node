@@ -530,6 +530,23 @@
   filter: drop-shadow(0 0 0 2px var(--interactive-accent));
 }
 
+.pn-root.is-large-map .pn-world,
+body.is-mobile .pure-node-view-container .pn-world {
+  will-change: auto;
+}
+
+.pn-root.is-large-map .pn-node-shape,
+body.is-mobile .pure-node-view-container .pn-node-shape {
+  filter: none;
+  transition: none;
+}
+
+.pn-root.is-large-map .pn-node-shape.is-selected,
+body.is-mobile .pure-node-view-container .pn-node-shape.is-selected {
+  filter: none;
+  stroke: var(--interactive-accent);
+}
+
 .pn-node-row {
   display: flex;
   align-items: center;
@@ -1537,6 +1554,17 @@ body.is-mobile .pure-node-view-container button.pn-outline-act-btn,
 body.is-mobile .pure-node-view-container button.pn-fold-btn,
 body.is-mobile .pure-node-view-container button.pn-add-child-btn {
   padding: 0;
+}
+
+body.is-mobile .pure-node-view-container .pn-outline-actions {
+  gap: 3px;
+}
+
+body.is-mobile .pure-node-view-container button.pn-outline-act-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+  touch-action: manipulation;
 }
 
 /* Show selected node handles cleanly on iPad / touch (no hover needed) */
