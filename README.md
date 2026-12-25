@@ -1,6 +1,6 @@
 # Pure Node
 
-Pure Node is a MindNode-inspired visual mind mapping plugin for Obsidian built directly on clean, portable Markdown files. Every mind map is a standard Markdown note—headings, bullets, numbered lists, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes—paired with a live visual canvas supporting 12 node shapes, 6 layouts, tapered organic branches, freeform drag-and-reparent, a live Outline sidebar, and optional desktop-only AI tools with editable skills. Pure Node works completely standalone on any note in your vault and integrates seamlessly with **Pure Tasks** and the rest of the **Pure** plugin suite.
+Pure Node is a visual mind mapping, brainstorming, and outlining plugin for Obsidian—inspired by MindNode, XMind, and FreeMind—built directly on clean, portable Markdown files. Every mind map is a standard Markdown note—headings, bullets, numbered lists, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes—paired with a live visual canvas supporting 12 node shapes, 6 layouts (map, tree, radial, timeline, left, right), tapered organic branches, freeform drag-and-reparent, a live Outline sidebar, and optional desktop-only AI tools with editable skills. Pure Node works completely standalone on any note in your vault and integrates seamlessly with **Pure Tasks** and the rest of the **Pure** plugin suite.
 
 [![Buy me a coffee](assets/buy-me-a-coffee.svg)](https://buymeacoffee.com/stevesorensen)
 
@@ -83,3 +83,7 @@ All **Pure** plugins are built on plain Markdown and work completely standalone�
 ## Feedback & Issues
 
 Have an idea or found a bug? Open an issue in this repository's **Issues** tab with details (and a screenshot or sample Markdown outline if relevant).
+
+---
+
+**Search keywords:** Obsidian mind map, mind mapping, MindNode alternative, XMind, FreeMind, visual outliner, brainstorming, concept map, radial diagram, tree diagram, timeline, org chart, visual thinking, Markdown mind map, canvas outline.
