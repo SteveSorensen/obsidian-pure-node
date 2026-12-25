@@ -86,4 +86,7 @@ Have an idea or found a bug? Open an issue in this repository's **Issues** tab w
 
 ---
 
+**More from the Pure suite:** Pair Pure Node with [**Pure Tasks**](https://github.com/SteveSorensen/obsidian-pure-tasks) (plain-text YAML task manager with Kanban boards, Pomodoro timer, and shopping lists) and [**Pure EPUB**](https://github.com/SteveSorensen/obsidian-pure-epub) (distraction-free EPUB reader with reading goals).
+All three plugins work standalone in any Obsidian vault and connect automatically when installed together.
+
 **Search keywords:** Obsidian mind map, mind mapping, MindNode alternative, XMind, FreeMind, visual outliner, brainstorming, concept map, radial diagram, tree diagram, timeline, org chart, visual thinking, Markdown mind map, canvas outline.
