@@ -201,7 +201,9 @@ export function buildBranchPath(
   y2: number,
   style: BranchLineStyle,
   depth: number,
-  isVertical: boolean
+  isVertical: boolean,
+  startWidthOverride?: number,
+  endWidthOverride?: number
 ): { d: string; filled: boolean; strokeWidth: number; dashArray?: string } {
   let c1x: number;
   let c1y: number;
@@ -215,10 +217,11 @@ export function buildBranchPath(
     c2x = x2;
     c2y = y2 - dy;
   } else {
-    const dx = (x2 - x1) * 0.52;
-    c1x = x1 + dx;
+    const dx = x2 - x1;
+    c1x = x1 + dx * 0.5;
     c1y = y1;
-    c2x = x2 - dx;
+    // Give the arrival handle extra horizontal sweep so steep vertical drops curve smoothly
+    c2x = x2 - dx * 0.65;
     c2y = y2;
   }
 
@@ -242,9 +245,16 @@ export function buildBranchPath(
   }
 
   // Tapered organic MindNode branch: sample cubic Bézier and offset normals
-  const startHalf = Math.max(2.0, (6.2 - depth * 1.1) / 2);
-  const endHalf = Math.max(0.9, (2.2 - depth * 0.25) / 2);
-  const steps = 16;
+  const startHalf =
+    startWidthOverride !== undefined
+      ? startWidthOverride / 2
+      : Math.max(2.0, (6.2 - depth * 1.1) / 2);
+  const endHalf =
+    endWidthOverride !== undefined
+      ? endWidthOverride / 2
+      : Math.max(0.9, (2.2 - depth * 0.25) / 2);
+  const approxLen = Math.hypot(x2 - x1, y2 - y1);
+  const steps = Math.max(36, Math.min(72, Math.ceil(approxLen / 7)));
   const upper: Array<[number, number]> = [];
   const lower: Array<[number, number]> = [];
 
@@ -573,9 +583,10 @@ export function appendLayoutIconSvg(parent: HTMLElement, layout: LayoutMode): SV
       addCircle(9, 9, 2.2);
       addPath("M 9 6.8 V 3 M 9 11.2 V 15 M 6.8 9 H 3 M 11.2 9 H 15 M 7.4 7.4 L 4.6 4.6 M 10.6 10.6 L 13.4 13.4");
       break;
-    case "brace":
-      addPath("M 3 9 H 5.5 M 9 3.5 C 7 3.5 7 5 7 6.8 C 7 8.2 6.2 9 5.5 9 C 6.2 9 7 9.8 7 11.2 C 7 13 7 14.5 9 14.5");
-      addPath("M 11 4.5 H 15.5 M 11 9 H 15.5 M 11 13.5 H 15.5");
+    case "line":
+      addRect(7, 7, 4, 4, 1.2);
+      addPath("M 7 9 C 5.6 9 5.2 5.8 4 5.8 H 1.5 M 7 9 C 5.6 9 5.2 12.2 4 12.2 H 1.5");
+      addPath("M 11 9 C 12.4 9 12.8 5.8 14 5.8 H 16.5 M 11 9 C 12.4 9 12.8 12.2 14 12.2 H 16.5");
       break;
     case "logic":
       addRect(2, 7.2, 3.6, 3.6, 0.8);

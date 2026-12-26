@@ -1,7 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureNodeSettings } from "./types";
 import { ensurePureNodeFrontmatter, isFileInMindMapsFolder, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
-import { standardizeMarkdownText } from "./standardizer";
+import { shouldAutoStandardizeFile, standardizeMarkdownText } from "./standardizer";
 import { PureNodeView, VIEW_TYPE_PURE_NODE } from "./view";
 import { PureNodeSettingTab } from "./settings";
 
@@ -49,6 +49,22 @@ export default class PureNodePlugin extends Plugin {
       name: "Create new Mind Map",
       callback: async () => {
         await this.createNewMindMap();
+      }
+    });
+
+    // Command: Kickstart Mind Map with AI
+    this.addCommand({
+      id: "kickstart-mindmap-ai",
+      name: "Kickstart Mind Map with AI",
+      callback: async () => {
+        const pureView = this.app.workspace.getActiveViewOfType(PureNodeView);
+        if (pureView) {
+          pureView.openKickstartBar(true);
+          return;
+        }
+        await this.createNewMindMap();
+        const newView = this.app.workspace.getActiveViewOfType(PureNodeView);
+        newView?.openKickstartBar(true);
       }
     });
 
@@ -259,7 +275,8 @@ export default class PureNodePlugin extends Plugin {
       }
     }
 
-    if (!this.settings.autoStandardizeOnSave || !prevFile) return;
+    if (!prevFile) return;
+    if (!shouldAutoStandardizeFile(prevFile.path, this.settings)) return;
     if (nextFile && nextFile.path === prevFile.path) return;
     // Skip if PureNodeView is now opening this exact file (setViewData handles it)
     if (

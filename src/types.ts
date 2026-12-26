@@ -19,7 +19,7 @@ export type LayoutMode =
   | "right"
   | "left"
   | "radial"
-  | "brace"
+  | "line"
   | "logic"
   | "vertical"
   | "orgchart"
@@ -33,6 +33,10 @@ export type BranchLineStyle = "tapered" | "uniform" | "dashed";
 export type NodeFillMode = "none" | "soft" | "solid";
 
 export type MapColorScheme = "auto" | "light" | "dark";
+
+export type MapShadowLevel = "off" | "soft" | "raised";
+
+export type BorderWeight = "thin" | "normal" | "bold";
 
 export type ThemeId =
   | "classic"
@@ -51,18 +55,35 @@ export const DEFAULT_AI_MODELS: Record<AiProvider, string> = {
 
 export type MarkdownOrigin = "heading" | "list";
 
+export type StickerPosition = "above" | "left" | "right" | "below";
+
+export interface NodeSticker {
+  type: "lucide" | "emoji";
+  value: string;
+  size?: number;
+  /** Optional explicit hex color for Lucide icons; undefined = Auto (branch color) */
+  color?: string;
+  position?: StickerPosition;
+  /** When true, hides the node text on the canvas so the node renders as icon/emoji only */
+  hideText?: boolean;
+}
+
 export interface NodeStyle {
   shape?: NodeShape;
   branchColor?: string;
   fillMode?: NodeFillMode;
   fillColor?: string;
   borderColor?: string;
+  borderWeight?: BorderWeight;
   hideBorder?: boolean;
+  hideTaskIndicator?: boolean;
+  hideCountBadge?: boolean;
   halo?: boolean;
   textColor?: string;
   lineStyle?: BranchLineStyle;
   customWidth?: number;
   customHeight?: number;
+  sticker?: NodeSticker;
 }
 
 export interface MindNode {
@@ -85,8 +106,10 @@ export interface MindNode {
   visualTags?: string[];
   /** Optional label displayed on the incoming branch from parent (e.g. Yes / No in Flowchart) */
   edgeLabel?: string;
-  /** Collapsed branch state */
+  /** Collapsed branch state (hides all children) */
   collapsed?: boolean;
+  /** Selectively hidden/folded into parent's count badge */
+  hidden?: boolean;
   /** Which side of the root this level-1 branch sits on in balanced mindmap mode */
   side?: "left" | "right";
   /** Manual drag offset relative to auto-layout position */
@@ -116,8 +139,12 @@ export interface MindMapDocument {
   backgroundColor?: string;
   /** Optional canvas light/dark override ("auto" follows Obsidian) */
   colorScheme?: MapColorScheme;
-  /** When true, renders flat vector shapes without drop shadows */
+  /** When true, renders flat vector shapes without drop shadows (legacy alias for shadowLevel: "off") */
   flatStyle?: boolean;
+  /** Node elevation shadow preset ("off" | "soft" | "raised"; defaults to "soft") */
+  shadowLevel?: MapShadowLevel;
+  /** Map-wide default shape border thickness ("thin" | "normal" | "bold"; defaults to "normal") */
+  borderWeight?: BorderWeight;
   /** Optional view-only depth limit (1 = root only, 2 = 2 levels, undefined/0 = all levels) */
   maxDepth?: number;
   connections: NodeConnection[];
@@ -129,13 +156,18 @@ export interface NodeVisualMeta {
   fillMode?: NodeFillMode;
   fillColor?: string;
   borderColor?: string;
+  borderWeight?: BorderWeight;
   hideBorder?: boolean;
+  hideTaskIndicator?: boolean;
+  hideCountBadge?: boolean;
   halo?: boolean;
   textColor?: string;
   lineStyle?: BranchLineStyle;
   customWidth?: number;
   customHeight?: number;
+  sticker?: NodeSticker;
   collapsed?: boolean;
+  hidden?: boolean;
   side?: "left" | "right";
   manualOffset?: { dx: number; dy: number };
   rootPosition?: { x: number; y: number };
@@ -151,6 +183,8 @@ export interface SerializedVisualData {
   backgroundColor?: string;
   colorScheme?: MapColorScheme;
   flatStyle?: boolean;
+  shadowLevel?: MapShadowLevel;
+  borderWeight?: BorderWeight;
   maxDepth?: number;
   nodes?: Record<string, NodeVisualMeta>;
   connections?: NodeConnection[];
@@ -196,7 +230,6 @@ export interface PureNodeSettings {
   aiSkills?: PureAiSkill[];
   autoStandardizeOnSave: boolean;
   standardizeTitleCase: boolean;
-  standardizeBoldHeadings: boolean;
   standardizeHeadingsToBullets: boolean;
   standardizeCustomWords: string;
 }
@@ -219,7 +252,6 @@ export const DEFAULT_SETTINGS: PureNodeSettings = {
   aiModel: DEFAULT_AI_MODELS.gemini,
   autoStandardizeOnSave: false,
   standardizeTitleCase: true,
-  standardizeBoldHeadings: true,
   standardizeHeadingsToBullets: true,
   standardizeCustomWords: ""
 };

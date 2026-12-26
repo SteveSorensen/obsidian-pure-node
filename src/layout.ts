@@ -5,7 +5,7 @@ const H_GAP = 64;
 const V_GAP = 18;
 const VERTICAL_H_GAP = 28;
 const VERTICAL_V_GAP = 64;
-const MULTI_ROOT_GAP = 140;
+const MULTI_ROOT_GAP = 88;
 
 function stripMarkdownForMeasure(text: string): string {
   return text
@@ -88,11 +88,19 @@ function getInterfaceFontFamily(): string {
   return "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 }
 
+function hasDescendantTasks(node: MindNode): boolean {
+  for (const child of node.children) {
+    if (child.isTask || hasDescendantTasks(child)) return true;
+  }
+  return false;
+}
+
 export function measureNodeSize(
   node: MindNode,
   depth: number,
   cachedFontFamily?: string,
-  extraWidth = 0
+  extraWidth = 0,
+  forceLine = false
 ): { width: number; height: number } {
   const plain = stripMarkdownForMeasure(node.text || "Topic");
   const isRoot = depth === 0;
@@ -103,43 +111,75 @@ export function measureNodeSize(
   const lineH = isRoot ? 22 : 18.5;
   const padX = isRoot ? 30 : isMain ? 24 : 20;
   const padY = isRoot ? 15 : isMain ? 12 : 10;
-  const extraTask = node.isTask ? 24 : 0;
+  const extraTask =
+    !node.style.hideTaskIndicator && (node.isTask || hasDescendantTasks(node)) ? 24 : 0;
   const maxTextW = isRoot ? 250 : 220;
 
   const measured = measureWrappedText(plain, font, maxTextW, fallbackCharW);
   const tagBonus = node.visualTags && node.visualTags.length > 0 ? 18 : 0;
 
-  // Add tiny 4px safety buffer so subpixel font variance never triggers unexpected wrap
-  let width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + extraWidth + 4));
-  let height = Math.round(Math.max(isRoot ? 40 : 30, measured.lines * lineH + padY + tagBonus));
+  const sticker = node.style.sticker;
+  const isIconOnly = Boolean(sticker && sticker.value.trim().length > 0 && sticker.hideText);
+
+  let width: number;
+  let height: number;
+
+  if (isIconOnly && sticker) {
+    const stickerSize = Math.max(
+      14,
+      Math.min(84, sticker.size ?? (sticker.type === "emoji" ? 32 : 28))
+    );
+    const iconPadX = isRoot ? 26 : 20;
+    const iconPadY = isRoot ? 22 : 16;
+    width = Math.round(Math.max(isRoot ? 56 : 44, stickerSize + iconPadX + extraTask + extraWidth));
+    height = Math.round(Math.max(isRoot ? 52 : 40, stickerSize + iconPadY + tagBonus));
+  } else {
+    // Add tiny 4px safety buffer so subpixel font variance never triggers unexpected wrap
+    width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + extraWidth + 4));
+    height = Math.round(Math.max(isRoot ? 40 : 30, measured.lines * lineH + padY + tagBonus));
+
+    if (sticker && sticker.value.trim().length > 0) {
+      const stickerSize = Math.max(14, Math.min(84, sticker.size ?? (sticker.type === "emoji" ? 28 : 24)));
+      const pos = sticker.position ?? "above";
+      if (pos === "above" || pos === "below") {
+        height += Math.round(stickerSize + 8);
+        width = Math.max(width, Math.round(stickerSize + padX + 8));
+      } else {
+        width += Math.round(stickerSize + 10);
+        height = Math.max(height, Math.round(stickerSize + padY + 4));
+      }
+    }
+  }
+
+  const effShape = forceLine && depth > 0 ? "line" : node.style.shape;
 
   if (node.style.customWidth || node.style.customHeight) {
     const cw = Math.round(Math.max(56, node.style.customWidth ?? width));
     const ch = Math.round(Math.max(30, node.style.customHeight ?? height));
-    if (node.style.shape === "circle" || node.style.shape === "star") {
+    if (effShape === "circle" || effShape === "star") {
       const d = Math.max(cw, ch);
       return { width: d, height: d };
     }
     return { width: cw, height: ch };
   }
 
-  if (node.style.shape === "circle") {
+  if (effShape === "circle") {
     const d = Math.round(Math.max(width + 12, height + 16, isRoot ? 112 : 76));
     return { width: d, height: d };
   }
-  if (node.style.shape === "star") {
+  if (effShape === "star") {
     const d = Math.round(Math.max(width * 1.2, height * 2.1, isRoot ? 132 : 94));
     return { width: d, height: d };
   }
-  if (node.style.shape === "diamond") {
+  if (effShape === "diamond") {
     width = Math.round(Math.max(width * 1.42 + 24, 110));
     height = Math.round(Math.max(height * 1.55 + 22, 68));
   }
-  if (node.style.shape === "honeycomb") {
+  if (effShape === "honeycomb") {
     const d = Math.round(Math.max(width + 26, height + 30, isRoot ? 120 : 88));
     return { width: d, height: d };
   }
-  if (node.style.shape === "cloud") {
+  if (effShape === "cloud") {
     width += 18;
     height += 16;
   }
@@ -226,22 +266,38 @@ export function computeLayout(
   };
 
   const getChildren = (n: MindNode): MindNode[] => {
-    if (!hideCompletedTasks) return n.children;
     let kids = visibleChildrenCache.get(n.id);
     if (!kids) {
-      kids = n.children.filter((child) => !isHidden(child));
+      kids = n.children.filter((child) => !child.hidden && !isHidden(child));
       visibleChildrenCache.set(n.id, kids);
     }
     return kids;
   };
 
+  const countAllNonCompleted = (n: MindNode): number => {
+    let count = 0;
+    for (const child of n.children) {
+      if (isHidden(child)) continue;
+      count += 1 + countAllNonCompleted(child);
+    }
+    return count;
+  };
+
+  const countSelectivelyHidden = (n: MindNode): number => {
+    let count = 0;
+    for (const child of n.children) {
+      if (isHidden(child)) continue;
+      if (child.hidden) {
+        count += 1 + countAllNonCompleted(child);
+      }
+    }
+    return count;
+  };
+
   const countVisible = (n: MindNode): number => {
     const cached = descCountCache.get(n.id);
     if (cached !== undefined) return cached;
-    let count = 0;
-    for (const child of getChildren(n)) {
-      count += 1 + countVisible(child);
-    }
+    const count = countAllNonCompleted(n);
     descCountCache.set(n.id, count);
     return count;
   };
@@ -267,14 +323,19 @@ export function computeLayout(
     let s = sizeCache.get(node.id);
     if (!s) {
       const hasCountBadge =
-        showBranchCounts && depth > 0 && isFolded(node, depth) && getChildren(node).length > 0;
-      s = measureNodeSize(node, depth, fontFamily, hasCountBadge ? 24 : 0);
+        showBranchCounts &&
+        !node.style.hideCountBadge &&
+        ((isFolded(node, depth) && countAllNonCompleted(node) > 0) ||
+          countSelectivelyHidden(node) > 0);
+      const badgeExtra = hasCountBadge && depth > 0 ? 24 : 0;
+      s = measureNodeSize(node, depth, fontFamily, badgeExtra, doc.layout === "line");
       sizeCache.set(node.id, s);
     }
     return s;
   };
 
   let cursorY = 0;
+  let hasAutoRoot = false;
 
   for (let rIdx = 0; rIdx < doc.roots.length; rIdx++) {
     const root = doc.roots[rIdx];
@@ -298,7 +359,7 @@ export function computeLayout(
     } else if (doc.layout === "columns") {
       layoutColumnsTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     } else {
-      const hGap = doc.layout === "brace" ? 76 : doc.layout === "logic" ? 68 : H_GAP;
+      const hGap = doc.layout === "logic" ? 68 : H_GAP;
       layoutHorizontalTree(root, doc.layout, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes, hGap);
     }
 
@@ -316,22 +377,38 @@ export function computeLayout(
     };
     accumulateOffsets(root, 0, 0, 0);
 
-    let maxY = originY;
+    let rootMinY = Infinity;
+    let rootMaxY = -Infinity;
     for (const box of rootBoxes) {
+      if (box.hiddenCount === 0) {
+        box.hiddenCount = countSelectivelyHidden(box.node);
+      }
       const off = offsetById.get(box.node.id);
       if (off) {
         box.x += off.dx;
         box.y += off.dy;
       }
+      rootMinY = Math.min(rootMinY, box.y - box.height / 2);
+      rootMaxY = Math.max(rootMaxY, box.y + box.height / 2);
+    }
+
+    // Prevent auto-stacked roots from overlapping the previous root's bounding box
+    if (!root.rootPosition && hasAutoRoot && Number.isFinite(rootMinY) && rootMinY < cursorY) {
+      const shiftY = cursorY - rootMinY;
+      for (const box of rootBoxes) {
+        box.y += shiftY;
+      }
+      rootMaxY += shiftY;
+    }
+
+    for (const box of rootBoxes) {
       boxes.push(box);
       boxMap.set(box.node.id, box);
-      if (box.y + box.height / 2 > maxY) {
-        maxY = box.y + box.height / 2;
-      }
     }
 
     if (!root.rootPosition) {
-      cursorY = maxY + MULTI_ROOT_GAP;
+      hasAutoRoot = true;
+      cursorY = (Number.isFinite(rootMaxY) ? rootMaxY : originY) + MULTI_ROOT_GAP;
     }
   }
 
@@ -376,11 +453,8 @@ function layoutHorizontalTree(
   const leftChildren: Array<{ node: MindNode; color: string }> = [];
 
   rootChildren.forEach((child, idx) => {
-    const paletteColor = theme.branchPalette[idx % theme.branchPalette.length];
-    const color = child.style.branchColor || paletteColor;
-
     let side: "left" | "right";
-    if (mode === "right" || mode === "brace" || mode === "logic") {
+    if (mode === "right" || mode === "logic") {
       side = "right";
     } else if (mode === "left") {
       side = "left";
@@ -390,10 +464,38 @@ function layoutHorizontalTree(
     }
 
     if (side === "right") {
-      rightChildren.push({ node: child, color });
+      rightChildren.push({ node: child, color: "" });
     } else {
-      leftChildren.push({ node: child, color });
+      leftChildren.push({ node: child, color: "" });
     }
+  });
+
+  // Assign theme palette clockwise starting from upper-left around the root
+  const clockwiseOrder: Array<{ node: MindNode; color: string }> = [];
+  if (leftChildren.length > 0 && rightChildren.length > 0) {
+    clockwiseOrder.push(leftChildren[0]);
+    for (const item of rightChildren) clockwiseOrder.push(item);
+    for (let i = leftChildren.length - 1; i >= 1; i--) clockwiseOrder.push(leftChildren[i]);
+  } else {
+    for (const item of rightChildren) clockwiseOrder.push(item);
+    for (const item of leftChildren) clockwiseOrder.push(item);
+  }
+  const paletteLen = theme.branchPalette.length;
+  clockwiseOrder.forEach((entry, cIdx) => {
+    let pIdx = cIdx % paletteLen;
+    // On a closed clockwise loop, prevent the final branch from matching index 0 right beside it
+    if (
+      leftChildren.length > 0 &&
+      rightChildren.length > 0 &&
+      clockwiseOrder.length > paletteLen &&
+      cIdx === clockwiseOrder.length - 1 &&
+      pIdx === 0 &&
+      paletteLen > 2
+    ) {
+      pIdx = 1;
+    }
+    const paletteColor = theme.branchPalette[pIdx];
+    entry.color = entry.node.style.branchColor || paletteColor;
   });
 
   const subtreeHeightCache = new Map<string, number>();

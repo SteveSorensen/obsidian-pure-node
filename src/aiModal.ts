@@ -7,6 +7,11 @@ import { PureAiSkill } from "./aiKit/pureAiTypes";
 
 export const MIND_MAP_AI_SKILLS: PureAiSkill[] = [
   {
+    id: "kickstart",
+    label: "Kickstart Full Map",
+    prompt: "Create a complete, well-structured mind map with 4 to 6 thematic main branches and concise sub-items.",
+  },
+  {
     id: "expand",
     label: "Expand Branch (5 Sub-Ideas)",
     prompt: "Brainstorm 5 concise, distinct child ideas to expand this topic based on the full document.",

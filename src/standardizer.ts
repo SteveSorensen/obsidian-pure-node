@@ -1,5 +1,17 @@
 import { MindMapDocument, MindNode, PureNodeSettings } from "./types";
-import { assignMetaKeys } from "./parser";
+import { assignMetaKeys, isFileInMindMapsFolder } from "./parser";
+
+export function shouldAutoStandardizeFile(
+  filePath: string | undefined,
+  settings: PureNodeSettings
+): boolean {
+  const hasRule = Boolean(
+    settings.standardizeTitleCase || settings.standardizeHeadingsToBullets
+  );
+  if (!hasRule) return false;
+  if (settings.autoStandardizeOnSave) return true;
+  return Boolean(filePath && isFileInMindMapsFolder(filePath, settings.mindMapsFolder));
+}
 
 const SMALL_WORDS = new Set<string>([
   "a",
@@ -10,70 +22,21 @@ const SMALL_WORDS = new Set<string>([
   "but",
   "by",
   "for",
+  "if",
   "in",
+  "is",
   "nor",
   "of",
+  "off",
   "on",
   "or",
+  "per",
   "so",
   "the",
   "to",
   "up",
-  "yet",
-  "about",
-  "above",
-  "across",
-  "after",
-  "against",
-  "along",
-  "amid",
-  "among",
-  "anti",
-  "around",
-  "before",
-  "behind",
-  "below",
-  "beneath",
-  "beside",
-  "between",
-  "beyond",
-  "concerning",
-  "despite",
-  "down",
-  "during",
-  "except",
-  "excepting",
-  "following",
-  "from",
-  "inside",
-  "into",
-  "like",
-  "minus",
-  "near",
-  "off",
-  "onto",
-  "opposite",
-  "outside",
-  "over",
-  "past",
-  "per",
-  "plus",
-  "regarding",
-  "round",
-  "since",
-  "through",
-  "toward",
-  "towards",
-  "under",
-  "underneath",
-  "unlike",
-  "until",
-  "upon",
-  "versus",
   "via",
-  "with",
-  "within",
-  "without"
+  "yet"
 ]);
 
 const BUILTIN_ACRONYMS = new Set<string>([
@@ -292,36 +255,62 @@ export function toTitleCase(text: string, customWordsRaw = ""): string {
 }
 
 /**
- * Wraps text in **...** if not already wrapped in outer bold markers.
+ * Strips outer Markdown bold/italic wrappers (e.g. **Heading**, *Heading*, __Heading__, ***Heading***).
  */
-export function ensureBoldWrapped(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) return text;
-  if (trimmed.startsWith("**") && trimmed.endsWith("**") && trimmed.length > 4) {
-    return trimmed;
+export function stripOuterEmphasis(text: string): string {
+  let res = text.trim();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    if (res.startsWith("***") && res.endsWith("***") && res.length > 6) {
+      res = res.slice(3, -3).trim();
+      changed = true;
+    } else if (res.startsWith("**") && res.endsWith("**") && res.length > 4) {
+      res = res.slice(2, -2).trim();
+      changed = true;
+    } else if (res.startsWith("__") && res.endsWith("__") && res.length > 4) {
+      res = res.slice(2, -2).trim();
+      changed = true;
+    } else if (
+      res.startsWith("*") &&
+      res.endsWith("*") &&
+      !res.startsWith("**") &&
+      res.length > 2
+    ) {
+      res = res.slice(1, -1).trim();
+      changed = true;
+    } else if (
+      res.startsWith("_") &&
+      res.endsWith("_") &&
+      !res.startsWith("__") &&
+      res.length > 2
+    ) {
+      res = res.slice(1, -1).trim();
+      changed = true;
+    }
   }
-  return `**${trimmed}**`;
+  return res;
 }
 
 function formatNodeText(
   text: string,
-  shouldBold: boolean,
+  isHeading: boolean,
   settings: PureNodeSettings
 ): string {
   let result = text.trim();
-  const wasBold =
-    result.startsWith("**") && result.endsWith("**") && result.length > 4;
+
+  if (isHeading) {
+    result = stripOuterEmphasis(result);
+  }
 
   if (settings.standardizeTitleCase) {
+    const wasBold =
+      !isHeading && result.startsWith("**") && result.endsWith("**") && result.length > 4;
     if (wasBold) {
       result = `**${toTitleCase(result.slice(2, -2), settings.standardizeCustomWords)}**`;
     } else {
       result = toTitleCase(result, settings.standardizeCustomWords);
     }
-  }
-
-  if (shouldBold && settings.standardizeBoldHeadings) {
-    result = ensureBoldWrapped(result);
   }
 
   return result;
@@ -338,16 +327,24 @@ export function standardizeDocument(
 ): number {
   let changedCount = 0;
 
-  const walk = (node: MindNode, depth: number) => {
+  const walk = (node: MindNode, depth: number, parent: MindNode | null) => {
     let nodeChanged = false;
     let effectiveOrigin = node.origin;
     let effectiveHeadingLevel = node.headingLevel;
 
-    if (
-      settings.standardizeHeadingsToBullets &&
-      node.origin === "heading" &&
-      (depth >= 2 || (node.headingLevel ?? 1) >= 3)
-    ) {
+    // 1. Root is always an H1 heading
+    if (depth === 0 && (node.origin !== "heading" || node.headingLevel !== 1)) {
+      effectiveOrigin = "heading";
+      effectiveHeadingLevel = 1;
+      if (!dryRun) {
+        node.origin = "heading";
+        node.headingLevel = 1;
+      }
+      nodeChanged = true;
+    }
+
+    // 2. Task nodes must always be list items so - [ ] / - [x] persists cleanly in Markdown
+    if (depth > 0 && node.isTask && effectiveOrigin !== "list") {
       effectiveOrigin = "list";
       effectiveHeadingLevel = undefined;
       if (!dryRun) {
@@ -357,11 +354,45 @@ export function standardizeDocument(
       nodeChanged = true;
     }
 
-    const isRootOrMainBranchHeading =
-      effectiveOrigin === "heading" &&
-      (depth === 0 || (depth === 1 && (effectiveHeadingLevel ?? 2) <= 2));
+    // 3. Auto Outline: keep Markdown hierarchy clean and 100% round-trip safe
+    if (depth > 0 && settings.standardizeHeadingsToBullets) {
+      if (depth === 1 && parent) {
+        const rootHasAnyTask = parent.children.some((c) => Boolean(c.isTask));
+        const rootHasAnyGrandchild = parent.children.some((c) => c.children.length > 0);
+        const useSectionHeadings = !rootHasAnyTask && rootHasAnyGrandchild;
 
-    const nextText = formatNodeText(node.text, isRootOrMainBranchHeading, settings);
+        if (useSectionHeadings) {
+          if (effectiveOrigin !== "heading" || effectiveHeadingLevel !== 2) {
+            effectiveOrigin = "heading";
+            effectiveHeadingLevel = 2;
+            if (!dryRun) {
+              node.origin = "heading";
+              node.headingLevel = 2;
+            }
+            nodeChanged = true;
+          }
+        } else if (effectiveOrigin !== "list" || effectiveHeadingLevel !== undefined) {
+          effectiveOrigin = "list";
+          effectiveHeadingLevel = undefined;
+          if (!dryRun) {
+            node.origin = "list";
+            node.headingLevel = undefined;
+          }
+          nodeChanged = true;
+        }
+      } else if (depth >= 2 && (effectiveOrigin !== "list" || effectiveHeadingLevel !== undefined)) {
+        effectiveOrigin = "list";
+        effectiveHeadingLevel = undefined;
+        if (!dryRun) {
+          node.origin = "list";
+          node.headingLevel = undefined;
+        }
+        nodeChanged = true;
+      }
+    }
+
+    const isHeading = effectiveOrigin === "heading";
+    const nextText = formatNodeText(node.text, isHeading, settings);
     if (nextText !== node.text) {
       if (!dryRun) {
         node.text = nextText;
@@ -374,12 +405,12 @@ export function standardizeDocument(
     }
 
     for (const child of node.children) {
-      walk(child, depth + 1);
+      walk(child, depth + 1, node);
     }
   };
 
   for (const root of doc.roots) {
-    walk(root, 0);
+    walk(root, 0, null);
   }
 
   if (!dryRun && changedCount > 0) {
@@ -453,10 +484,10 @@ export function standardizeMarkdownText(
         replaced = `${hashes} ${formatted}`;
       } else if (settings.standardizeHeadingsToBullets) {
         const bulletIndent = "  ".repeat(level - 3);
-        const formatted = formatNodeText(rawText, false, settings);
+        const formatted = formatNodeText(rawText, true, settings);
         replaced = `${indent}${bulletIndent}- ${formatted}`;
       } else {
-        const formatted = formatNodeText(rawText, false, settings);
+        const formatted = formatNodeText(rawText, true, settings);
         replaced = `${indent}${hashes} ${formatted}`;
       }
 

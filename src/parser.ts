@@ -294,13 +294,45 @@ export function parseMarkdownToDocument(
       if (meta.fillMode) styleTarget.fillMode = meta.fillMode;
       if (meta.fillColor) styleTarget.fillColor = meta.fillColor;
       if (meta.borderColor) styleTarget.borderColor = meta.borderColor;
+      if (
+        meta.borderWeight === "thin" ||
+        meta.borderWeight === "normal" ||
+        meta.borderWeight === "bold"
+      ) {
+        styleTarget.borderWeight = meta.borderWeight;
+      }
       if (meta.hideBorder) styleTarget.hideBorder = true;
+      if (meta.hideTaskIndicator) styleTarget.hideTaskIndicator = true;
+      if (meta.hideCountBadge) styleTarget.hideCountBadge = true;
       if (meta.halo) styleTarget.halo = true;
       if (meta.textColor) styleTarget.textColor = meta.textColor;
       if (meta.lineStyle) styleTarget.lineStyle = meta.lineStyle;
       if (meta.customWidth) styleTarget.customWidth = meta.customWidth;
       if (meta.customHeight) styleTarget.customHeight = meta.customHeight;
+      if (
+        meta.sticker &&
+        (meta.sticker.type === "lucide" || meta.sticker.type === "emoji") &&
+        typeof meta.sticker.value === "string" &&
+        meta.sticker.value.trim().length > 0
+      ) {
+        styleTarget.sticker = {
+          type: meta.sticker.type,
+          value: meta.sticker.value.trim(),
+          ...(typeof meta.sticker.size === "number" ? { size: meta.sticker.size } : {}),
+          ...(typeof meta.sticker.color === "string" && meta.sticker.color.trim()
+            ? { color: meta.sticker.color.trim() }
+            : {}),
+          ...(meta.sticker.position === "above" ||
+          meta.sticker.position === "left" ||
+          meta.sticker.position === "right" ||
+          meta.sticker.position === "below"
+            ? { position: meta.sticker.position }
+            : {}),
+          ...(meta.sticker.hideText ? { hideText: true } : {})
+        };
+      }
       if (meta.collapsed !== undefined) node.collapsed = meta.collapsed;
+      if (meta.hidden) node.hidden = true;
       if (meta.side) node.side = meta.side;
       if (meta.manualOffset) node.manualOffset = { ...meta.manualOffset };
       if (meta.rootPosition) node.rootPosition = { ...meta.rootPosition };
@@ -323,7 +355,10 @@ export function parseMarkdownToDocument(
   return {
     frontmatter,
     roots,
-    layout: (visualData.layout as LayoutMode) ?? settings.defaultLayout,
+    layout:
+      (visualData.layout as string) === "brace"
+        ? "line"
+        : (visualData.layout as LayoutMode) ?? settings.defaultLayout,
     theme: (visualData.theme as ThemeId) ?? settings.defaultTheme,
     defaultLineStyle: (visualData.defaultLineStyle as BranchLineStyle) ?? settings.defaultLineStyle,
     backgroundColor: visualData.backgroundColor,
@@ -332,6 +367,20 @@ export function parseMarkdownToDocument(
         ? visualData.colorScheme
         : undefined,
     flatStyle: Boolean(visualData.flatStyle) || undefined,
+    shadowLevel:
+      visualData.shadowLevel === "off" ||
+      visualData.shadowLevel === "soft" ||
+      visualData.shadowLevel === "raised"
+        ? visualData.shadowLevel
+        : visualData.flatStyle
+          ? "off"
+          : undefined,
+    borderWeight:
+      visualData.borderWeight === "thin" ||
+      visualData.borderWeight === "normal" ||
+      visualData.borderWeight === "bold"
+        ? visualData.borderWeight
+        : undefined,
     maxDepth:
       typeof visualData.maxDepth === "number" && visualData.maxDepth > 0
         ? Math.floor(visualData.maxDepth)
@@ -348,7 +397,8 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
   const writeChildren = (children: MindNode[], childDepth: number, parentIsList: boolean) => {
     let orderedIdx = 0;
     for (const child of children) {
-      const isOrd = child.origin === "list" && !child.isTask && child.listStyle === "ordered";
+      const childIsList = child.origin === "list" || Boolean(child.isTask);
+      const isOrd = childIsList && !child.isTask && child.listStyle === "ordered";
       if (isOrd) {
         orderedIdx += 1;
       } else {
@@ -357,14 +407,15 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
       writeNode(
         child,
         childDepth,
-        parentIsList ? childDepth : child.origin === "list" ? 1 : 0,
+        parentIsList ? childDepth : childIsList ? 1 : 0,
         isOrd ? orderedIdx : undefined
       );
     }
   };
 
   const writeNode = (node: MindNode, depth: number, listDepth: number, orderNum?: number) => {
-    const useHeading = node.origin === "heading" && listDepth === 0 && depth <= 5;
+    const useHeading =
+      node.origin === "heading" && !node.isTask && listDepth === 0 && depth <= 5;
 
     if (useHeading) {
       const level = Math.min(6, Math.max(1, node.headingLevel ?? depth + 1));
@@ -376,7 +427,10 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
         bodyLines.push("");
         bodyLines.push(node.note.trim());
       }
-      if (node.children.length > 0 && node.children[0].origin === "list") {
+      if (
+        node.children.length > 0 &&
+        (node.children[0].origin === "list" || Boolean(node.children[0].isTask))
+      ) {
         bodyLines.push("");
       }
       writeChildren(node.children, depth + 1, false);
@@ -421,13 +475,28 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     if (node.style.fillMode) meta.fillMode = node.style.fillMode;
     if (node.style.fillColor) meta.fillColor = node.style.fillColor;
     if (node.style.borderColor) meta.borderColor = node.style.borderColor;
+    if (node.style.borderWeight) meta.borderWeight = node.style.borderWeight;
     if (node.style.hideBorder) meta.hideBorder = true;
+    if (node.style.hideTaskIndicator) meta.hideTaskIndicator = true;
+    if (node.style.hideCountBadge) meta.hideCountBadge = true;
     if (node.style.halo) meta.halo = true;
     if (node.style.textColor) meta.textColor = node.style.textColor;
     if (node.style.lineStyle) meta.lineStyle = node.style.lineStyle;
     if (node.style.customWidth) meta.customWidth = node.style.customWidth;
     if (node.style.customHeight) meta.customHeight = node.style.customHeight;
+    if (node.style.sticker && node.style.sticker.value.trim().length > 0) {
+      const st = node.style.sticker;
+      meta.sticker = {
+        type: st.type,
+        value: st.value.trim(),
+        ...(st.size ? { size: Math.round(st.size) } : {}),
+        ...(st.color ? { color: st.color } : {}),
+        ...(st.position && st.position !== "above" ? { position: st.position } : {}),
+        ...(st.hideText ? { hideText: true } : {})
+      };
+    }
     if (node.collapsed) meta.collapsed = true;
+    if (node.hidden) meta.hidden = true;
     if (node.side) meta.side = node.side;
     if (
       node.manualOffset &&
@@ -470,7 +539,14 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     defaultLineStyle: doc.defaultLineStyle,
     ...(doc.backgroundColor ? { backgroundColor: doc.backgroundColor } : {}),
     ...(doc.colorScheme && doc.colorScheme !== "auto" ? { colorScheme: doc.colorScheme } : {}),
-    ...(doc.flatStyle ? { flatStyle: true } : {}),
+    ...(doc.shadowLevel && doc.shadowLevel !== "soft"
+      ? { shadowLevel: doc.shadowLevel }
+      : doc.flatStyle
+        ? { shadowLevel: "off" }
+        : {}),
+    ...(doc.borderWeight && doc.borderWeight !== "normal"
+      ? { borderWeight: doc.borderWeight }
+      : {}),
     ...(doc.maxDepth && doc.maxDepth > 0 ? { maxDepth: doc.maxDepth } : {})
   };
   if (Object.keys(nodesMeta).length > 0) {

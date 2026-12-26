@@ -22,7 +22,7 @@ export interface ThemeDefinition {
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
   classic: {
     id: "classic",
-    name: "Rainbow",
+    name: "Primary",
     light: {
       canvasBg: "#fbfbfa",
       canvasDot: "rgba(0, 0, 0, 0.24)",
@@ -33,13 +33,12 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       nodeText: "#1e293b",
       connectionColor: "#64748b",
       branchPalette: [
-        "#e05a47",
-        "#e8913a",
-        "#3da35d",
-        "#2b8cbe",
-        "#7c5cbf",
-        "#d64f8a",
-        "#1b9aaa"
+        "#2c7d3b",
+        "#fbe918",
+        "#ea6a12",
+        "#d63638",
+        "#6b3ecc",
+        "#1a4ba8"
       ]
     },
     dark: {
@@ -52,13 +51,12 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       nodeText: "#e2e8f0",
       connectionColor: "#94a3b8",
       branchPalette: [
-        "#f27462",
-        "#f5a956",
-        "#52c478",
-        "#4ab3e8",
-        "#a084e8",
-        "#f06ea6",
-        "#38c5d6"
+        "#44b25a",
+        "#fbe918",
+        "#fb8c2e",
+        "#f05658",
+        "#9a72f2",
+        "#4a88f5"
       ]
     }
   },

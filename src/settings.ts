@@ -75,7 +75,6 @@ export class PureNodeSettingTab extends PluginSettingTab {
     if (key === "showOutlineByDefault") return s.showOutlineByDefault;
     if (key === "autoStandardizeOnSave") return s.autoStandardizeOnSave;
     if (key === "standardizeTitleCase") return s.standardizeTitleCase;
-    if (key === "standardizeBoldHeadings") return s.standardizeBoldHeadings;
     if (key === "standardizeHeadingsToBullets") return s.standardizeHeadingsToBullets;
     if (key === "aiProvider") return s.aiProvider || "gemini";
     return undefined;
@@ -100,8 +99,6 @@ export class PureNodeSettingTab extends PluginSettingTab {
       this.plugin.settings.autoStandardizeOnSave = Boolean(value);
     } else if (key === "standardizeTitleCase") {
       this.plugin.settings.standardizeTitleCase = Boolean(value);
-    } else if (key === "standardizeBoldHeadings") {
-      this.plugin.settings.standardizeBoldHeadings = Boolean(value);
     } else if (key === "standardizeHeadingsToBullets") {
       this.plugin.settings.standardizeHeadingsToBullets = Boolean(value);
     } else if (key === "aiProvider") {
@@ -182,7 +179,7 @@ export class PureNodeSettingTab extends PluginSettingTab {
             right: "Right",
             left: "Left",
             radial: "Radial",
-            brace: "Brace",
+            line: "Line",
             logic: "Logic",
             vertical: "Tree",
             orgchart: "Org Chart",
@@ -241,8 +238,8 @@ export class PureNodeSettingTab extends PluginSettingTab {
         heading: "Markdown Standardization",
         items: [
           {
-            name: "Auto-standardize on save",
-            desc: "Automatically apply the standardization rules below whenever a mind map is saved.",
+            name: "Auto-standardize outside Mind Maps folder",
+            desc: "Files inside your configured Mind Maps folder automatically apply enabled rules below in both Mind Map and Markdown views. Enable this to also auto-standardize mind maps saved elsewhere.",
             control: {
               type: "toggle",
               key: "autoStandardizeOnSave",
@@ -259,17 +256,8 @@ export class PureNodeSettingTab extends PluginSettingTab {
             }
           },
           {
-            name: "Bold root (#) and main branch (##) headings",
-            desc: "Wrap level-1 and level-2 heading text in **bold** markers.",
-            control: {
-              type: "toggle",
-              key: "standardizeBoldHeadings",
-              defaultValue: true
-            }
-          },
-          {
-            name: "Convert H3+ headings to nested bullets",
-            desc: "Normalize ### and deeper headings into clean nested - bullet items.",
+            name: "Auto Outline",
+            desc: "Automatically keep roots (#), section headings (##), bullets (- ), and tasks (- [ ]) cleanly structured in Markdown.",
             control: {
               type: "toggle",
               key: "standardizeHeadingsToBullets",

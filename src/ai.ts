@@ -1,4 +1,4 @@
-import { Platform, requestUrl } from "obsidian";
+import { Platform, getIconIds, requestUrl } from "obsidian";
 import { AiProvider, DEFAULT_AI_MODELS, MindNode, PureNodeSettings } from "./types";
 
 export interface AiModelOption {
@@ -10,7 +10,31 @@ export interface AiNodeDraft {
   text: string;
   note?: string;
   isTask?: boolean;
+  icon?: string;
   children?: AiNodeDraft[];
+}
+
+export interface AiPromptOptions {
+  mode?: "expand" | "kickstart";
+  includeStickers?: boolean;
+}
+
+export interface AiPromptResult {
+  rootTitle?: string;
+  rootIcon?: string;
+  nodes: AiNodeDraft[];
+  note?: string;
+}
+
+let cachedLucideIconSet: Set<string> | null = null;
+function resolveValidLucideIcon(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.trim().toLowerCase().replace(/^lucide-/, "");
+  if (!cleaned) return undefined;
+  if (!cachedLucideIconSet) {
+    cachedLucideIconSet = new Set(getIconIds());
+  }
+  return cachedLucideIconSet.has(cleaned) ? cleaned : undefined;
 }
 
 export function isDesktopAiAvailable(): boolean {
@@ -263,7 +287,7 @@ export function serializeOutlineForAi(roots: MindNode[]): string {
   return lines.join("\n").slice(0, 80000);
 }
 
-function sanitizeDrafts(raw: unknown): AiNodeDraft[] {
+function sanitizeDrafts(raw: unknown, allowIcons = false): AiNodeDraft[] {
   if (!Array.isArray(raw)) return [];
   const out: AiNodeDraft[] = [];
   for (const item of raw) {
@@ -275,7 +299,8 @@ function sanitizeDrafts(raw: unknown): AiNodeDraft[] {
       text,
       note: typeof obj.note === "string" && obj.note.trim() ? obj.note.trim() : undefined,
       isTask: obj.isTask === true ? true : undefined,
-      children: sanitizeDrafts(obj.children)
+      icon: allowIcons ? resolveValidLucideIcon(obj.icon) : undefined,
+      children: sanitizeDrafts(obj.children, false)
     });
   }
   return out;
@@ -285,21 +310,49 @@ export async function runMindMapAiPrompt(
   settings: PureNodeSettings,
   instruction: string,
   selectedNode: MindNode,
-  roots: MindNode[]
-): Promise<{ nodes: AiNodeDraft[]; note?: string }> {
+  roots: MindNode[],
+  options?: AiPromptOptions
+): Promise<AiPromptResult> {
+  const mode = options?.mode ?? "expand";
+  const includeStickers = Boolean(options?.includeStickers);
   const outline = serializeOutlineForAi(roots);
   const existingChildren = selectedNode.children.map((c) => c.text);
 
-  const systemPrompt = `You are a mind-mapping AI assistant inside Obsidian's Pure Node plugin.
+  const iconGuidance = includeStickers
+    ? `\nAlso include an "icon" field on ${mode === "kickstart" ? "rootIcon and each top-level branch" : "each top-level generated node"} using a valid Lucide icon slug (examples: lightbulb, rocket, target, calendar, check-circle, layers, sparkles, compass, book-open, shield, wrench, users, flame, star, zap, map, clock, heart, briefcase, code, cpu, palette, file-text, list-checks, bug, flag).`
+    : "";
+
+  const systemPrompt =
+    mode === "kickstart"
+      ? `You are a mind-mapping AI assistant inside Obsidian's Pure Node plugin.
+Kickstart a complete, well-structured mind map from the user's topic or prompt.
+Return a crisp root title ("rootTitle"), 4 to 6 thematic main branches in "nodes", and 2 to 4 concise child items under each main branch.
+Keep node labels short and scannable (typically 2-6 words, like MindNode).
+If the user asks for a plan, checklist, launch, to-do list, or actionable steps, set "isTask": true on the actionable leaf items.${iconGuidance}
+
+Return JSON with this exact shape:
+{
+  "rootTitle": "Short Root Topic",${includeStickers ? '\n  "rootIcon": "lightbulb",' : ""}
+  "nodes": [
+    {
+      "text": "Main Branch",${includeStickers ? '\n      "icon": "target",' : ""}
+      "isTask": false,
+      "children": [
+        { "text": "Concise sub-item", "isTask": false }
+      ]
+    }
+  ]
+}`
+      : `You are a mind-mapping AI assistant inside Obsidian's Pure Node plugin.
 Given the user's mind map outline, the currently selected node, and the user's instruction, return concise, high-signal child nodes (optionally nested 1-2 levels deep) and/or an optional note for the selected node.
 Keep node labels short and scannable (typically 2-7 words, like MindNode).
-Do not duplicate existing children of the selected node.
+Do not duplicate existing children of the selected node.${iconGuidance}
 
 Return JSON with this exact shape:
 {
   "nodes": [
     {
-      "text": "Short branch label",
+      "text": "Short branch label",${includeStickers ? '\n      "icon": "sparkles",' : ""}
       "isTask": false,
       "note": "Optional brief detail",
       "children": [
@@ -310,7 +363,11 @@ Return JSON with this exact shape:
   "note": "Optional concise note to attach to the selected node if requested (omit or null otherwise)"
 }`;
 
-  const userPrompt = `Instruction: ${instruction}
+  const userPrompt =
+    mode === "kickstart"
+      ? `Topic / Prompt: ${instruction}
+Current Root Label: "${selectedNode.text}"`
+      : `Instruction: ${instruction}
 
 Selected Node: "${selectedNode.text}"
 Existing Children of Selected Node: ${JSON.stringify(existingChildren)}
@@ -318,14 +375,20 @@ Existing Children of Selected Node: ${JSON.stringify(existingChildren)}
 Full Mind Map Outline:
 ${outline}`;
 
-  const res = await callAiJson<{ nodes?: unknown; note?: unknown }>(
-    settings,
-    systemPrompt,
-    userPrompt
-  );
+  const res = await callAiJson<{
+    rootTitle?: unknown;
+    rootIcon?: unknown;
+    nodes?: unknown;
+    note?: unknown;
+  }>(settings, systemPrompt, userPrompt);
 
   return {
-    nodes: sanitizeDrafts(res.nodes),
+    rootTitle:
+      typeof res.rootTitle === "string" && res.rootTitle.trim()
+        ? res.rootTitle.trim()
+        : undefined,
+    rootIcon: includeStickers ? resolveValidLucideIcon(res.rootIcon) : undefined,
+    nodes: sanitizeDrafts(res.nodes, includeStickers),
     note: typeof res.note === "string" && res.note.trim() ? res.note.trim() : undefined
   };
 }
