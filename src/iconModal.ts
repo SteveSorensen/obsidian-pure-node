@@ -185,7 +185,8 @@ function isLikelyEmojiInput(str: string): boolean {
   const trimmed = str.trim();
   if (!trimmed || trimmed.length > 12) return false;
   // Contains non-ASCII characters (emoji / symbols) and no basic ASCII letters/digits
-  return /[^\x00-\x7F]/.test(trimmed) && !/[a-zA-Z0-9]/.test(trimmed);
+  const hasNonAscii = Array.from(trimmed).some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f);
+  return hasNonAscii && !/[a-zA-Z0-9]/.test(trimmed);
 }
 
 export interface NodeIconModalResult {
