@@ -333,29 +333,70 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 30px;
 }
 
 .pn-pop-label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-normal);
+  line-height: 1.2;
 }
 
-.pn-pop-select {
-  padding: 4px 8px;
-  border-radius: var(--pn-radius-sm);
+.pn-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 128px;
+  height: 30px;
+}
+
+.pure-node-view-container select.pn-pop-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 26px 0 10px;
+  margin: 0;
+  border-radius: 8px;
   border: 1px solid var(--pn-border-subtle);
   background: var(--pn-surface-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   color: var(--text-normal);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
+  line-height: 28px;
   cursor: pointer;
+  transition: background-color 140ms var(--pn-ease), border-color 140ms var(--pn-ease);
+}
+
+.pure-node-view-container select.pn-pop-select:hover {
+  background: var(--pn-surface-hover);
+  border-color: var(--background-modifier-border-hover);
+}
+
+.pn-select-chev {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.pn-select-chev svg {
+  width: 13px;
+  height: 13px;
 }
 
 .pn-pop-divider {
   height: 1px;
   background: var(--pn-border-hairline);
-  margin: 2px 0;
+  margin: 4px 0;
 }
 
 .pure-node-view-container button.pn-pop-switch {
@@ -811,6 +852,25 @@ body.is-mobile .pure-node-view-container .pn-node-shape.is-selected {
   color: var(--text-muted);
   white-space: nowrap;
   pointer-events: none;
+}
+
+.pn-edge-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid var(--pn-edge-label-color, var(--pn-border-subtle));
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.pn-edge-label.is-dimmed {
+  opacity: 0.16;
 }
 
 /* ==================== HUD ==================== */
@@ -1674,7 +1734,7 @@ body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
   line-height: 1;
 }
 
-/* Inline Depth Segmented Bar in Map Popover */
+/* Inline Depth / Appearance / Zoom Segmented Bar in Map Popover */
 .pn-depth-seg {
   display: inline-flex;
   align-items: center;
@@ -1682,10 +1742,11 @@ body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
   border-radius: 8px;
   padding: 2px;
   gap: 2px;
+  height: 30px;
 }
 
 .pn-pop-zoom-seg .pn-depth-btn {
-  min-width: 26px;
+  min-width: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1698,9 +1759,9 @@ body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
 }
 
 .pn-pop-zoom-seg .pn-pop-zoom-pct {
-  min-width: 44px;
+  min-width: 48px;
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-normal);
 }
 
@@ -1711,9 +1772,9 @@ body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
-  padding: 4px 8px;
-  min-width: 26px;
-  height: 24px;
+  padding: 0 9px;
+  min-width: 28px;
+  height: 26px;
   border-radius: 6px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
@@ -1745,15 +1806,105 @@ body.is-mobile .pure-node-view-container button.pn-touch-btn.is-danger {
   color: var(--text-muted);
 }
 
-/* Single-row 5-column icon+label Layout switcher */
+/* Option A: Visual Layout Dropdown Trigger + Grouped Icon Popover Panel */
+.pure-node-view-container button.pn-layout-dropdown-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 128px;
+  height: 30px;
+  padding: 0 8px 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--pn-border-subtle);
+  background: var(--pn-surface-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--pn-ease), border-color 140ms var(--pn-ease);
+}
+
+.pure-node-view-container button.pn-layout-dropdown-btn:hover {
+  background: var(--pn-surface-hover);
+  border-color: var(--background-modifier-border-hover);
+}
+
+.pure-node-view-container button.pn-layout-dropdown-btn.is-open {
+  background: var(--pn-surface-hover);
+  border-color: var(--background-modifier-border-hover);
+}
+
+.pn-layout-btn-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pn-layout-btn-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--text-normal);
+}
+
+.pn-layout-btn-ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+.pn-layout-btn-lbl {
+  line-height: 1.2;
+}
+
+.pn-layout-btn-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  transition: transform 150ms var(--pn-ease);
+}
+
+.pn-layout-btn-chev svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pure-node-view-container button.pn-layout-dropdown-btn.is-open .pn-layout-btn-chev {
+  transform: rotate(180deg);
+}
+
+.pure-node-view-container .pn-layout-picker-panel {
+  margin: 2px 0 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--pn-surface-hover);
+}
+
+.pure-node-view-container .pn-layout-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 0 2px 6px;
+}
+
+.pure-node-view-container .pn-layout-picker-panel .pn-layout-group-title:not(:first-child) {
+  margin-top: 10px;
+}
+
 .pure-node-view-container .pn-layout-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 3px;
-  background: var(--pn-surface-hover);
-  padding: 3px;
-  border-radius: 10px;
-  margin-bottom: 10px;
+  background: transparent;
+  padding: 0;
+  border-radius: 8px;
+  margin-bottom: 0;
 }
 
 .pure-node-view-container button.pn-layout-tile {

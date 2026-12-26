@@ -73,6 +73,10 @@ export class PureNodeSettingTab extends PluginSettingTab {
     if (key === "defaultShape") return s.defaultShape;
     if (key === "defaultLineStyle") return s.defaultLineStyle;
     if (key === "showOutlineByDefault") return s.showOutlineByDefault;
+    if (key === "autoStandardizeOnSave") return s.autoStandardizeOnSave;
+    if (key === "standardizeTitleCase") return s.standardizeTitleCase;
+    if (key === "standardizeBoldHeadings") return s.standardizeBoldHeadings;
+    if (key === "standardizeHeadingsToBullets") return s.standardizeHeadingsToBullets;
     if (key === "aiProvider") return s.aiProvider || "gemini";
     return undefined;
   }
@@ -92,6 +96,14 @@ export class PureNodeSettingTab extends PluginSettingTab {
       this.plugin.settings.defaultLineStyle = value as BranchLineStyle;
     } else if (key === "showOutlineByDefault") {
       this.plugin.settings.showOutlineByDefault = Boolean(value);
+    } else if (key === "autoStandardizeOnSave") {
+      this.plugin.settings.autoStandardizeOnSave = Boolean(value);
+    } else if (key === "standardizeTitleCase") {
+      this.plugin.settings.standardizeTitleCase = Boolean(value);
+    } else if (key === "standardizeBoldHeadings") {
+      this.plugin.settings.standardizeBoldHeadings = Boolean(value);
+    } else if (key === "standardizeHeadingsToBullets") {
+      this.plugin.settings.standardizeHeadingsToBullets = Boolean(value);
     } else if (key === "aiProvider") {
       const nextProvider = value as AiProvider;
       this.plugin.settings.aiProvider = nextProvider;
@@ -166,12 +178,18 @@ export class PureNodeSettingTab extends PluginSettingTab {
           key: "defaultLayout",
           defaultValue: "mindmap",
           options: {
-            mindmap: "Balanced Mind Map",
-            right: "Right Tree",
-            left: "Left Tree",
-            vertical: "Vertical Top-Down",
+            mindmap: "Map (Balanced)",
+            right: "Right",
+            left: "Left",
             radial: "Radial",
-            timeline: "Timeline"
+            brace: "Brace",
+            logic: "Logic",
+            vertical: "Tree",
+            orgchart: "Org Chart",
+            flowchart: "Flowchart",
+            timeline: "Timeline",
+            fishbone: "Fishbone",
+            columns: "Columns"
           }
         }
       },
@@ -217,6 +235,66 @@ export class PureNodeSettingTab extends PluginSettingTab {
           key: "showOutlineByDefault",
           defaultValue: false
         }
+      },
+      {
+        type: "group",
+        heading: "Markdown Standardization",
+        items: [
+          {
+            name: "Auto-standardize on save",
+            desc: "Automatically apply the standardization rules below whenever a mind map is saved.",
+            control: {
+              type: "toggle",
+              key: "autoStandardizeOnSave",
+              defaultValue: false
+            }
+          },
+          {
+            name: "Title Case node text",
+            desc: "Convert heading and bullet text to Title Case while preserving [[wikilinks]], inline code, URLs, tags, and acronyms.",
+            control: {
+              type: "toggle",
+              key: "standardizeTitleCase",
+              defaultValue: true
+            }
+          },
+          {
+            name: "Bold root (#) and main branch (##) headings",
+            desc: "Wrap level-1 and level-2 heading text in **bold** markers.",
+            control: {
+              type: "toggle",
+              key: "standardizeBoldHeadings",
+              defaultValue: true
+            }
+          },
+          {
+            name: "Convert H3+ headings to nested bullets",
+            desc: "Normalize ### and deeper headings into clean nested - bullet items.",
+            control: {
+              type: "toggle",
+              key: "standardizeHeadingsToBullets",
+              defaultValue: true
+            }
+          },
+          {
+            name: "Preserved words & acronyms",
+            desc: "Comma-separated acronyms or brand names whose exact casing should be preserved (e.g. PTSD, ADHD, HOA, 401K, iPad).",
+            render: (setting: Setting) => {
+              setting.addTextArea((area) => {
+                area
+                  .setPlaceholder("PTSD, ADHD, OCD, HOA, 401K")
+                  .setValue(this.plugin.settings.standardizeCustomWords || "")
+                  .onChange((value) => {
+                    void (async () => {
+                      this.plugin.settings.standardizeCustomWords = value;
+                      await this.plugin.saveSettings();
+                    })();
+                  });
+                area.inputEl.rows = 2;
+              });
+            }
+          }
+        ]
       }
     ];
 

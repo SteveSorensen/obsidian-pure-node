@@ -307,6 +307,9 @@ export function parseMarkdownToDocument(
       if (meta.visualTags && meta.visualTags.length > 0) {
         node.visualTags = [...meta.visualTags];
       }
+      if (meta.edgeLabel) {
+        node.edgeLabel = meta.edgeLabel;
+      }
     }
     for (const child of node.children) {
       applyMeta(child);
@@ -443,6 +446,9 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     }
     if (node.visualTags && node.visualTags.length > 0) {
       meta.visualTags = node.visualTags;
+    }
+    if (node.edgeLabel && node.edgeLabel.trim()) {
+      meta.edgeLabel = node.edgeLabel.trim();
     }
 
     if (Object.keys(meta).length > 0) {

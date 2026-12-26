@@ -17,6 +17,7 @@ import {
   parseMarkdownToDocument,
   serializeDocumentToMarkdown
 } from "./parser";
+import { standardizeDocument } from "./standardizer";
 import {
   computeLayout,
   getDocumentMaxDepth,
@@ -24,9 +25,14 @@ import {
 } from "./layout";
 import {
   NODE_SHAPES,
+  appendLayoutIconSvg,
+  buildBraceGroupPath,
   buildBranchPath,
   buildConnectionPath,
+  buildHorizontalOrthogonalBranchPath,
   buildNodeShapePath,
+  buildOrthogonalBranchPath,
+  buildOrthogonalConnectionPath,
   appendShapePreviewSvg
 } from "./shapes";
 import { THEMES, getThemeVariant } from "./themes";
@@ -60,6 +66,7 @@ export class PureNodeView extends TextFileView {
   private selectMode = false;
   private showOutline = false;
   private viewPopoverOpen = false;
+  private layoutDropdownOpen = false;
   private viewPopoverTab: "map" | "node" = "map";
   private expandedOverrideIds = new Set<string>();
   private connectSourceId: string | null = null;
@@ -183,7 +190,25 @@ export class PureNodeView extends TextFileView {
   }
 
   public getViewData(): string {
+    if (
+      this.plugin.settings.autoStandardizeOnSave &&
+      !this.editingNodeId &&
+      !this.editingOutlineNodeId
+    ) {
+      standardizeDocument(this.doc, this.plugin.settings);
+    }
     return serializeDocumentToMarkdown(this.doc);
+  }
+
+  public standardizeCurrentMap(): number {
+    if (standardizeDocument(this.doc, this.plugin.settings, true) === 0) {
+      return 0;
+    }
+    let changed = 0;
+    this.commitChange(() => {
+      changed = standardizeDocument(this.doc, this.plugin.settings);
+    });
+    return changed;
   }
 
   public setViewData(data: string, clear: boolean): void {
@@ -202,6 +227,17 @@ export class PureNodeView extends TextFileView {
       this.file?.basename ?? "Mind Map",
       this.plugin.settings
     );
+    // Only auto-standardize on initial open / view switch (clear === true),
+    // never on external refreshes (clear === false) so we never ping-pong with
+    // plugins like Obsidian Linter or Sync.
+    if (
+      clear &&
+      this.plugin.settings.autoStandardizeOnSave &&
+      standardizeDocument(this.doc, this.plugin.settings, true) > 0
+    ) {
+      standardizeDocument(this.doc, this.plugin.settings);
+      this.scheduleSave();
+    }
     if (
       !document.body.classList.contains("is-mobile") &&
       !this.selectedNodeId &&
@@ -267,10 +303,25 @@ export class PureNodeView extends TextFileView {
       });
     }
 
+    // Header action to standardize & save immediately (desktop & mobile)
+    this.addAction("wand-2", "Standardize Mind Map", () => {
+      void (async () => {
+        const changed = this.standardizeCurrentMap();
+        await this.flushSave();
+        await this.save();
+        new Notice(
+          changed > 0
+            ? `Standardized ${changed} ${changed === 1 ? "node" : "nodes"}.`
+            : "Mind map is already standardized."
+        );
+      })();
+    });
+
     // Header action to switch to Markdown view
     this.addAction("file-text", "Switch to Markdown View", () => {
       void (async () => {
         await this.flushSave();
+        await this.save();
         await this.plugin.switchLeafToMarkdown(this.leaf);
       })();
     });
@@ -467,6 +518,16 @@ export class PureNodeView extends TextFileView {
       this.saveTimer = null;
     }
     if (!this.file || !this.isDirty) return;
+    if (
+      this.plugin.settings.autoStandardizeOnSave &&
+      !this.editingNodeId &&
+      !this.editingOutlineNodeId
+    ) {
+      const changed = standardizeDocument(this.doc, this.plugin.settings);
+      if (changed > 0) {
+        this.renderAll();
+      }
+    }
     this.isDirty = false;
     this.isSavingInternally = true;
     try {
@@ -848,6 +909,7 @@ export class PureNodeView extends TextFileView {
 
   private renderViewPopover(): void {
     if (!this.viewPopoverOpen || this.zenMode) {
+      this.layoutDropdownOpen = false;
       this.viewPopoverEl.addClass("pn-hidden");
       return;
     }
@@ -869,6 +931,7 @@ export class PureNodeView extends TextFileView {
       text: selectedCount > 1 ? `Nodes (${selectedCount})` : "Node Style"
     });
     nodeTab.onclick = () => {
+      this.layoutDropdownOpen = false;
       this.viewPopoverTab = "node";
       this.renderViewPopover();
     };
@@ -878,76 +941,91 @@ export class PureNodeView extends TextFileView {
       return;
     }
 
-    this.viewPopoverEl.createDiv({ cls: "pn-pop-section-title", text: "Layout" });
-    const layoutGrid = this.viewPopoverEl.createDiv({ cls: "pn-layout-grid" });
-    const layoutOptions: Array<[LayoutMode, string, string]> = [
-      ["mindmap", "Map", "git-fork"],
-      ["right", "Right", "arrow-right-from-line"],
-      ["left", "Left", "arrow-left-from-line"],
-      ["vertical", "Tree", "network"],
-      ["radial", "Radial", "orbit"],
-      ["timeline", "Timeline", "git-commit-horizontal"]
+    const layoutGroups: Array<{
+      title: string;
+      items: Array<[LayoutMode, string]>;
+    }> = [
+      {
+        title: "Mind maps",
+        items: [
+          ["mindmap", "Map"],
+          ["right", "Right"],
+          ["left", "Left"],
+          ["radial", "Radial"],
+          ["brace", "Brace"],
+          ["logic", "Logic"]
+        ]
+      },
+      {
+        title: "Diagrams",
+        items: [
+          ["vertical", "Tree"],
+          ["orgchart", "Org Chart"],
+          ["flowchart", "Flowchart"],
+          ["timeline", "Timeline"],
+          ["fishbone", "Fishbone"],
+          ["columns", "Columns"]
+        ]
+      }
     ];
-    for (const [val, label, icon] of layoutOptions) {
-      const tile = layoutGrid.createEl("button", {
-        cls: `pn-layout-tile ${this.doc.layout === val ? "is-active" : ""}`,
-        attr: { type: "button", title: label }
-      });
-      const ico = tile.createSpan({ cls: "pn-layout-ico" });
-      setIcon(ico, icon);
-      tile.createSpan({ cls: "pn-layout-lbl", text: label });
-      tile.onclick = () => {
-        this.commitChange(() => {
-          this.doc.layout = val;
-        });
-        this.zoomToFit();
-      };
+    const layoutLabelMap = new Map<LayoutMode, string>();
+    for (const grp of layoutGroups) {
+      for (const [val, label] of grp.items) {
+        layoutLabelMap.set(val, label);
+      }
     }
 
-    const hasCustomColors = (() => {
-      const check = (n: MindNode): boolean =>
-        Boolean(n.style.branchColor || n.style.fillColor || n.style.borderColor || n.style.textColor) ||
-        n.children.some(check);
-      return this.doc.roots.some(check);
-    })();
-
-    const themeRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
-    themeRow.createSpan({ cls: "pn-pop-label", text: "Theme" });
-    const themeCtrls = themeRow.createDiv({ cls: "pn-color-row-ctrl" });
-    if (hasCustomColors) {
-      const resetColorsBtn = themeCtrls.createEl("button", {
-        cls: "pn-link-btn",
-        text: "Reset Colors",
-        attr: {
-          type: "button",
-          title: "Clear manual color overrides so the active theme re-colors all nodes (keeps Soft/Solid fills, shapes, and halos)"
-        }
-      });
-      resetColorsBtn.onclick = () => {
-        this.commitChange(() => {
-          const clearColors = (n: MindNode) => {
-            n.style.branchColor = undefined;
-            n.style.fillColor = undefined;
-            n.style.borderColor = undefined;
-            n.style.textColor = undefined;
-            for (const c of n.children) clearColors(c);
-          };
-          for (const r of this.doc.roots) clearColors(r);
-        });
-      };
-    }
-    const themeSelect = themeCtrls.createEl("select", { cls: "pn-pop-select" });
-    for (const t of Object.values(THEMES)) {
-      const opt = themeSelect.createEl("option", { value: t.id, text: t.name });
-      if (this.doc.theme === t.id) opt.selected = true;
-    }
-    themeSelect.onchange = () => {
-      this.commitChange(() => {
-        this.doc.theme = themeSelect.value as ThemeId;
-      });
+    const layoutRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row pn-layout-row" });
+    layoutRow.createSpan({ cls: "pn-pop-label", text: "Layout" });
+    const layoutBtn = layoutRow.createEl("button", {
+      cls: `pn-layout-dropdown-btn ${this.layoutDropdownOpen ? "is-open" : ""}`,
+      attr: {
+        type: "button",
+        "aria-expanded": this.layoutDropdownOpen ? "true" : "false",
+        title: "Choose mind map or diagram layout"
+      }
+    });
+    const layoutBtnMain = layoutBtn.createSpan({ cls: "pn-layout-btn-main" });
+    const curIconWrap = layoutBtnMain.createSpan({ cls: "pn-layout-btn-ico" });
+    appendLayoutIconSvg(curIconWrap, this.doc.layout);
+    layoutBtnMain.createSpan({
+      cls: "pn-layout-btn-lbl",
+      text: layoutLabelMap.get(this.doc.layout) ?? "Map"
+    });
+    const chevWrap = layoutBtn.createSpan({ cls: "pn-layout-btn-chev" });
+    setIcon(chevWrap, "chevron-down");
+    layoutBtn.onclick = (e) => {
+      e.stopPropagation();
+      this.layoutDropdownOpen = !this.layoutDropdownOpen;
+      this.renderViewPopover();
     };
 
-    // Depth inline segmented bar (1 .. N-1, All) — one-tap on desktop & iPad, no redundant top level
+    if (this.layoutDropdownOpen) {
+      const pickerPanel = this.viewPopoverEl.createDiv({ cls: "pn-layout-picker-panel" });
+      for (const grp of layoutGroups) {
+        pickerPanel.createDiv({ cls: "pn-layout-group-title", text: grp.title });
+        const layoutGrid = pickerPanel.createDiv({ cls: "pn-layout-grid" });
+        for (const [val, label] of grp.items) {
+          const tile = layoutGrid.createEl("button", {
+            cls: `pn-layout-tile ${this.doc.layout === val ? "is-active" : ""}`,
+            attr: { type: "button", title: label }
+          });
+          const ico = tile.createSpan({ cls: "pn-layout-ico" });
+          appendLayoutIconSvg(ico, val);
+          tile.createSpan({ cls: "pn-layout-lbl", text: label });
+          tile.onclick = (e) => {
+            e.stopPropagation();
+            this.layoutDropdownOpen = false;
+            this.commitChange(() => {
+              this.doc.layout = val;
+            });
+            this.zoomToFit();
+          };
+        }
+      }
+    }
+
+    // Depth inline segmented bar (1 .. N-1, All) — one-tap on desktop & iPad
     const docMaxLevel = getDocumentMaxDepth(this.doc.roots);
     if (docMaxLevel > 1) {
       const depthRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
@@ -983,6 +1061,79 @@ export class PureNodeView extends TextFileView {
         };
       }
     }
+
+    // Compact Zoom stepper (− | 100% | +)
+    const zoomRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
+    zoomRow.createSpan({ cls: "pn-pop-label", text: "Zoom" });
+    const zoomSeg = zoomRow.createDiv({ cls: "pn-depth-seg pn-pop-zoom-seg" });
+    const zOutBtn = zoomSeg.createEl("button", {
+      cls: "pn-depth-btn",
+      attr: { type: "button", title: "Zoom Out" }
+    });
+    setIcon(zOutBtn, "minus");
+    zOutBtn.onclick = () => this.setZoom(this.zoom * 0.85);
+
+    const zPctBtn = zoomSeg.createEl("button", {
+      cls: "pn-depth-btn pn-pop-zoom-pct",
+      text: `${Math.round(this.zoom * 100)}%`,
+      attr: { type: "button", title: "Reset zoom to 100%" }
+    });
+    zPctBtn.onclick = () => this.setZoom(1);
+
+    const zInBtn = zoomSeg.createEl("button", {
+      cls: "pn-depth-btn",
+      attr: { type: "button", title: "Zoom In" }
+    });
+    setIcon(zInBtn, "plus");
+    zInBtn.onclick = () => this.setZoom(this.zoom * 1.18);
+
+    this.viewPopoverEl.createDiv({ cls: "pn-pop-divider" });
+
+    const hasCustomColors = (() => {
+      const check = (n: MindNode): boolean =>
+        Boolean(n.style.branchColor || n.style.fillColor || n.style.borderColor || n.style.textColor) ||
+        n.children.some(check);
+      return this.doc.roots.some(check);
+    })();
+
+    const themeRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
+    themeRow.createSpan({ cls: "pn-pop-label", text: "Theme" });
+    const themeCtrls = themeRow.createDiv({ cls: "pn-color-row-ctrl" });
+    if (hasCustomColors) {
+      const resetColorsBtn = themeCtrls.createEl("button", {
+        cls: "pn-link-btn",
+        text: "Reset",
+        attr: {
+          type: "button",
+          title: "Clear manual color overrides so the active theme re-colors all nodes (keeps Soft/Solid fills, shapes, and halos)"
+        }
+      });
+      resetColorsBtn.onclick = () => {
+        this.commitChange(() => {
+          const clearColors = (n: MindNode) => {
+            n.style.branchColor = undefined;
+            n.style.fillColor = undefined;
+            n.style.borderColor = undefined;
+            n.style.textColor = undefined;
+            for (const c of n.children) clearColors(c);
+          };
+          for (const r of this.doc.roots) clearColors(r);
+        });
+      };
+    }
+    const themeSelectWrap = themeCtrls.createDiv({ cls: "pn-select-wrap" });
+    const themeSelect = themeSelectWrap.createEl("select", { cls: "pn-pop-select" });
+    for (const t of Object.values(THEMES)) {
+      const opt = themeSelect.createEl("option", { value: t.id, text: t.name });
+      if (this.doc.theme === t.id) opt.selected = true;
+    }
+    const themeChev = themeSelectWrap.createSpan({ cls: "pn-select-chev" });
+    setIcon(themeChev, "chevron-down");
+    themeSelect.onchange = () => {
+      this.commitChange(() => {
+        this.doc.theme = themeSelect.value as ThemeId;
+      });
+    };
 
     // Canvas Appearance override (Auto | Light | Dark)
     const schemeRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
@@ -1097,31 +1248,6 @@ export class PureNodeView extends TextFileView {
         this.renderAll();
       })();
     };
-
-    // Compact Zoom stepper (− | 100% | +)
-    const zoomRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
-    zoomRow.createSpan({ cls: "pn-pop-label", text: "Zoom" });
-    const zoomSeg = zoomRow.createDiv({ cls: "pn-depth-seg pn-pop-zoom-seg" });
-    const zOutBtn = zoomSeg.createEl("button", {
-      cls: "pn-depth-btn",
-      attr: { type: "button", title: "Zoom Out" }
-    });
-    setIcon(zOutBtn, "minus");
-    zOutBtn.onclick = () => this.setZoom(this.zoom * 0.85);
-
-    const zPctBtn = zoomSeg.createEl("button", {
-      cls: "pn-depth-btn pn-pop-zoom-pct",
-      text: `${Math.round(this.zoom * 100)}%`,
-      attr: { type: "button", title: "Reset zoom to 100%" }
-    });
-    zPctBtn.onclick = () => this.setZoom(1);
-
-    const zInBtn = zoomSeg.createEl("button", {
-      cls: "pn-depth-btn",
-      attr: { type: "button", title: "Zoom In" }
-    });
-    setIcon(zInBtn, "plus");
-    zInBtn.onclick = () => this.setZoom(this.zoom * 1.18);
 
     this.viewPopoverEl.createDiv({ cls: "pn-pop-divider" });
 
@@ -1347,31 +1473,53 @@ export class PureNodeView extends TextFileView {
     }
   }
 
+  private isTopDownLayout(): boolean {
+    return (
+      this.doc.layout === "vertical" ||
+      this.doc.layout === "orgchart" ||
+      this.doc.layout === "flowchart" ||
+      this.doc.layout === "columns"
+    );
+  }
+
   private renderCanvas(theme: ReturnType<typeof getThemeVariant>): void {
     this.svgEl.replaceChildren();
     this.htmlLayerEl.empty();
 
     const focusedIds = this.getFocusedNodeIds();
-    const isVertical = this.doc.layout === "vertical";
+    const isTopDown = this.isTopDownLayout();
     const parentIdsWithBoxes = new Set<string>();
     for (const b of this.boxes) {
       if (b.parentId) parentIdsWithBoxes.add(b.parentId);
     }
 
     const defs = document.createElementNS(SVG_NS, "defs");
-    const marker = document.createElementNS(SVG_NS, "marker");
-    marker.setAttribute("id", "pn-arrow");
-    marker.setAttribute("viewBox", "0 0 10 10");
-    marker.setAttribute("refX", "8");
-    marker.setAttribute("refY", "5");
-    marker.setAttribute("markerWidth", "6");
-    marker.setAttribute("markerHeight", "6");
-    marker.setAttribute("orient", "auto-start-reverse");
-    const arrowPath = document.createElementNS(SVG_NS, "path");
-    arrowPath.setAttribute("d", "M 0 1.5 L 9 5 L 0 8.5 z");
-    arrowPath.setAttribute("fill", theme.connectionColor);
-    marker.appendChild(arrowPath);
-    defs.appendChild(marker);
+    const createdArrowIds = new Map<string, string>();
+    const ensureArrowMarker = (color: string, idOverride?: string): string => {
+      const key = idOverride ?? color;
+      const existing = createdArrowIds.get(key);
+      if (existing) return existing;
+      const safeId =
+        idOverride ??
+        `pn-arrow-${color.replace(/[^a-zA-Z0-9]/g, "") || "default"}-${createdArrowIds.size}`;
+      const m = document.createElementNS(SVG_NS, "marker");
+      m.setAttribute("id", safeId);
+      m.setAttribute("viewBox", "0 0 10 10");
+      m.setAttribute("refX", "8.5");
+      m.setAttribute("refY", "5");
+      m.setAttribute("markerWidth", "6.5");
+      m.setAttribute("markerHeight", "6.5");
+      m.setAttribute("orient", "auto-start-reverse");
+      const p = document.createElementNS(SVG_NS, "path");
+      p.setAttribute("d", "M 0 1.5 L 9 5 L 0 8.5 z");
+      p.setAttribute("fill", color);
+      m.appendChild(p);
+      defs.appendChild(m);
+      createdArrowIds.set(key, safeId);
+      return safeId;
+    };
+
+    ensureArrowMarker(theme.connectionColor, "pn-arrow");
     this.svgEl.appendChild(defs);
 
     const branchesGroup = document.createElementNS(SVG_NS, "g");
@@ -1381,90 +1529,388 @@ export class PureNodeView extends TextFileView {
     this.svgEl.appendChild(connectionsGroup);
     this.svgEl.appendChild(shapesGroup);
 
+    const horizAnchorHalfW = (sh: NodeShape, w: number): number => {
+      if (sh === "star") return w * 0.16;
+      if (sh === "honeycomb") return w * 0.42;
+      if (sh === "circle" || sh === "diamond" || sh === "cloud") return w * 0.48;
+      return w * 0.5;
+    };
+    const vertAnchorHalfH = (sh: NodeShape, h: number): number => {
+      if (sh === "star") return h * 0.25;
+      return h * 0.48;
+    };
+
+    const appendEdgeLabel = (label: string, lx: number, ly: number, color: string, dimmed: boolean) => {
+      const lblEl = this.htmlLayerEl.createDiv({
+        cls: `pn-edge-label ${dimmed ? "is-dimmed" : ""}`,
+        text: label
+      });
+      lblEl.setCssProps({
+        left: `${lx}px`,
+        top: `${ly}px`,
+        "--pn-edge-label-color": color
+      });
+    };
+
     // 1. Render branches from parent to child
-    for (const box of this.boxes) {
-      if (!box.parentId) continue;
-      const parentBox = this.boxMap.get(box.parentId);
-      if (!parentBox) continue;
-
-      const isDimmed =
-        focusedIds !== null && (!focusedIds.has(box.node.id) || !focusedIds.has(parentBox.node.id));
-      const lineStyle: BranchLineStyle = box.node.style.lineStyle ?? this.doc.defaultLineStyle;
-
-      let x1 = parentBox.x;
-      let y1 = parentBox.y;
-      let x2 = box.x;
-      let y2 = box.y;
-
-      const childShape = this.resolveShape(box);
-      const parentShape = this.resolveShape(parentBox);
-      // Horizontal anchor inset factor (0.5 = exact outer edge; smaller = slightly inside shape behind fill)
-      const horizAnchorHalfW = (sh: NodeShape, w: number): number => {
-        if (sh === "star") return w * 0.16;
-        if (sh === "honeycomb") return w * 0.42;
-        if (sh === "circle" || sh === "diamond" || sh === "cloud") return w * 0.48;
-        return w * 0.5;
-      };
-      const vertAnchorHalfH = (sh: NodeShape, h: number): number => {
-        if (sh === "star") return h * 0.25;
-        return h * 0.48;
-      };
-
-      let branchVertical = isVertical;
-
-      if (this.doc.layout === "timeline") {
-        if (box.depth === 1) {
-          // Connect milestones sequentially along the flowing timeline spine: Root -> M1 -> M2 -> M3
-          const siblings = this.boxes.filter(
-            (b) => b.parentId === box.parentId && b.depth === 1
-          );
-          const idx = siblings.findIndex((b) => b.node.id === box.node.id);
-          const prevBox = idx > 0 ? siblings[idx - 1] : parentBox;
-          x1 = prevBox.x;
-          y1 = prevBox.y;
-          x2 = box.x;
-          y2 = box.y;
-          branchVertical = false;
-        } else {
-          // Level-2+ children branch vertically outward from their milestone
-          x1 = parentBox.x;
-          y1 = parentBox.y;
-          x2 = box.x;
-          y2 = box.y;
-          branchVertical = true;
+    if (this.doc.layout === "brace") {
+      // Group visible children by parent to draw crisp curly braces `{`
+      const childrenByParent = new Map<string, LayoutNodeBox[]>();
+      for (const box of this.boxes) {
+        if (!box.parentId) continue;
+        let list = childrenByParent.get(box.parentId);
+        if (!list) {
+          list = [];
+          childrenByParent.set(box.parentId, list);
         }
-      } else if (isVertical) {
-        y1 = parentBox.y + vertAnchorHalfH(parentShape, parentBox.height);
-        y2 = box.y - vertAnchorHalfH(childShape, box.height);
-      } else if (this.doc.layout !== "radial") {
-        const goesRight = box.x >= parentBox.x;
-        const pHalf = horizAnchorHalfW(parentShape, parentBox.width);
-        const cHalf = horizAnchorHalfW(childShape, box.width);
-        x1 = goesRight ? parentBox.x + pHalf : parentBox.x - pHalf;
-        x2 = goesRight ? box.x - cHalf : box.x + cHalf;
-        if (parentShape === "line") y1 = parentBox.y + parentBox.height / 2 - 1;
-        if (childShape === "line") y2 = box.y + box.height / 2 - 1;
+        list.push(box);
       }
 
-      const branch = buildBranchPath(x1, y1, x2, y2, lineStyle, box.depth, branchVertical);
-      const pathEl = document.createElementNS(SVG_NS, "path");
-      pathEl.setAttribute("d", branch.d);
-      if (branch.filled) {
-        pathEl.setAttribute("fill", box.color);
-        pathEl.setAttribute("stroke", "none");
-      } else {
+      for (const [parentId, kids] of childrenByParent.entries()) {
+        const parentBox = this.boxMap.get(parentId);
+        if (!parentBox || kids.length === 0) continue;
+        const parentShape = this.resolveShape(parentBox);
+        const pRightX = parentBox.x + horizAnchorHalfW(parentShape, parentBox.width);
+        const childLeftX = Math.min(
+          ...kids.map((k) => k.x - horizAnchorHalfW(this.resolveShape(k), k.width))
+        );
+        const childYs = kids.map((k) => k.y);
+        const braceD = buildBraceGroupPath(pRightX, parentBox.y, childLeftX, childYs);
+        if (!braceD) continue;
+
+        const isDimmed =
+          focusedIds !== null &&
+          (!focusedIds.has(parentBox.node.id) || kids.every((k) => !focusedIds.has(k.node.id)));
+        const strokeColor =
+          parentBox.depth === 0 ? theme.connectionColor : parentBox.color;
+        const pathEl = document.createElementNS(SVG_NS, "path");
+        pathEl.setAttribute("d", braceD);
         pathEl.setAttribute("fill", "none");
-        pathEl.setAttribute("stroke", box.color);
-        pathEl.setAttribute("stroke-width", String(branch.strokeWidth));
+        pathEl.setAttribute("stroke", strokeColor);
+        pathEl.setAttribute("stroke-width", parentBox.depth === 0 ? "2.4" : "2");
         pathEl.setAttribute("stroke-linecap", "round");
-        if (branch.dashArray) {
-          pathEl.setAttribute("stroke-dasharray", branch.dashArray);
+        pathEl.setAttribute("stroke-linejoin", "round");
+        if (this.doc.defaultLineStyle === "dashed") {
+          pathEl.setAttribute("stroke-dasharray", "6 5");
+        }
+        if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+        branchesGroup.appendChild(pathEl);
+
+        for (const k of kids) {
+          if (k.node.edgeLabel) {
+            appendEdgeLabel(
+              k.node.edgeLabel,
+              (pRightX + childLeftX) / 2,
+              k.y - 10,
+              k.color,
+              isDimmed
+            );
+          }
         }
       }
-      if (isDimmed) {
-        pathEl.setAttribute("opacity", "0.16");
+    } else if (this.doc.layout === "fishbone") {
+      const RIB_SLOPE = 0.42;
+      // Draw central horizontal spine per root
+      const rootBoxesList = this.boxes.filter((b) => b.depth === 0);
+      for (const rBox of rootBoxesList) {
+        const catBoxes = this.boxes.filter((b) => b.parentId === rBox.node.id && b.depth === 1);
+        if (catBoxes.length === 0) continue;
+
+        const rootLeftX = rBox.x - horizAnchorHalfW(this.resolveShape(rBox), rBox.width);
+        let leftmostAnchorX = rootLeftX - 80;
+        const ribAnchors = new Map<string, { anchorX: number; dir: -1 | 1; catBox: LayoutNodeBox }>();
+
+        for (const cBox of catBoxes) {
+          const dir: -1 | 1 = cBox.y < rBox.y ? -1 : 1;
+          const dy = Math.abs(cBox.y - rBox.y);
+          const anchorX = cBox.x + dy * RIB_SLOPE;
+          ribAnchors.set(cBox.node.id, { anchorX, dir, catBox: cBox });
+          if (anchorX - 36 < leftmostAnchorX) leftmostAnchorX = anchorX - 36;
+        }
+
+        const spineColor = rBox.color || theme.rootBorder;
+        const spineMarker = ensureArrowMarker(spineColor);
+        const spineEl = document.createElementNS(SVG_NS, "path");
+        spineEl.setAttribute(
+          "d",
+          `M ${leftmostAnchorX.toFixed(1)} ${rBox.y.toFixed(1)} L ${(rootLeftX - 3).toFixed(1)} ${rBox.y.toFixed(1)}`
+        );
+        spineEl.setAttribute("fill", "none");
+        spineEl.setAttribute("stroke", spineColor);
+        spineEl.setAttribute("stroke-width", "3.2");
+        spineEl.setAttribute("stroke-linecap", "round");
+        spineEl.setAttribute("marker-end", `url(#${spineMarker})`);
+        branchesGroup.appendChild(spineEl);
+
+        // Diagonal ribs for each Level-1 category
+        for (const cBox of catBoxes) {
+          const info = ribAnchors.get(cBox.node.id);
+          if (!info) continue;
+          const isDimmed =
+            focusedIds !== null && (!focusedIds.has(cBox.node.id) || !focusedIds.has(rBox.node.id));
+          const cEdgeY =
+            info.dir === -1
+              ? cBox.y + vertAnchorHalfH(this.resolveShape(cBox), cBox.height)
+              : cBox.y - vertAnchorHalfH(this.resolveShape(cBox), cBox.height);
+          const cAttachX = info.anchorX - Math.abs(cEdgeY - rBox.y) * RIB_SLOPE;
+
+          const ribEl = document.createElementNS(SVG_NS, "path");
+          ribEl.setAttribute(
+            "d",
+            `M ${cAttachX.toFixed(1)} ${cEdgeY.toFixed(1)} L ${info.anchorX.toFixed(1)} ${rBox.y.toFixed(1)}`
+          );
+          ribEl.setAttribute("fill", "none");
+          ribEl.setAttribute("stroke", cBox.color);
+          ribEl.setAttribute("stroke-width", "2.4");
+          ribEl.setAttribute("stroke-linecap", "round");
+          if (isDimmed) ribEl.setAttribute("opacity", "0.16");
+          branchesGroup.appendChild(ribEl);
+
+          if (cBox.node.edgeLabel) {
+            appendEdgeLabel(
+              cBox.node.edgeLabel,
+              (cAttachX + info.anchorX) / 2,
+              (cEdgeY + rBox.y) / 2,
+              cBox.color,
+              isDimmed
+            );
+          }
+        }
+
+        // Sub-causes (depth >= 2): horizontal sub-bones into their category's diagonal rib
+        const catForNode = new Map<string, string>();
+        const mapToCat = (box: LayoutNodeBox): string | null => {
+          if (box.depth === 1) return box.node.id;
+          if (!box.parentId) return null;
+          const cached = catForNode.get(box.node.id);
+          if (cached) return cached;
+          const p = this.boxMap.get(box.parentId);
+          if (!p) return null;
+          const res = mapToCat(p);
+          if (res) catForNode.set(box.node.id, res);
+          return res;
+        };
+
+        for (const box of this.boxes) {
+          if (box.rootId !== rBox.node.id || box.depth < 2 || !box.parentId) continue;
+          const parentBox = this.boxMap.get(box.parentId);
+          if (!parentBox) continue;
+          const catId = mapToCat(box);
+          const ribInfo = catId ? ribAnchors.get(catId) : undefined;
+          if (!ribInfo) continue;
+
+          const isDimmed =
+            focusedIds !== null && (!focusedIds.has(box.node.id) || !focusedIds.has(parentBox.node.id));
+          const subRightX = box.x + horizAnchorHalfW(this.resolveShape(box), box.width);
+          const distFromSpine = Math.abs(box.y - rBox.y);
+          const ribXAtY = ribInfo.anchorX - distFromSpine * RIB_SLOPE;
+
+          const subEl = document.createElementNS(SVG_NS, "path");
+          subEl.setAttribute(
+            "d",
+            `M ${subRightX.toFixed(1)} ${box.y.toFixed(1)} L ${ribXAtY.toFixed(1)} ${box.y.toFixed(1)}`
+          );
+          subEl.setAttribute("fill", "none");
+          subEl.setAttribute("stroke", box.color);
+          subEl.setAttribute("stroke-width", box.depth === 2 ? "1.9" : "1.5");
+          subEl.setAttribute("stroke-linecap", "round");
+          if (box.node.style.lineStyle === "dashed") {
+            subEl.setAttribute("stroke-dasharray", "5 4");
+          }
+          if (isDimmed) subEl.setAttribute("opacity", "0.16");
+          branchesGroup.appendChild(subEl);
+
+          if (box.node.edgeLabel) {
+            appendEdgeLabel(
+              box.node.edgeLabel,
+              (subRightX + ribXAtY) / 2,
+              box.y - 10,
+              box.color,
+              isDimmed
+            );
+          }
+        }
       }
-      branchesGroup.appendChild(pathEl);
+    } else {
+      for (const box of this.boxes) {
+        if (!box.parentId) continue;
+        const parentBox = this.boxMap.get(box.parentId);
+        if (!parentBox) continue;
+
+        const isDimmed =
+          focusedIds !== null && (!focusedIds.has(box.node.id) || !focusedIds.has(parentBox.node.id));
+        const lineStyle: BranchLineStyle = box.node.style.lineStyle ?? this.doc.defaultLineStyle;
+
+        const childShape = this.resolveShape(box);
+        const parentShape = this.resolveShape(parentBox);
+
+        if (this.doc.layout === "logic") {
+          const x1 = parentBox.x + horizAnchorHalfW(parentShape, parentBox.width);
+          const y1 = parentBox.y;
+          const x2 = box.x - horizAnchorHalfW(childShape, box.width);
+          const y2 = box.y;
+          const ortho = buildHorizontalOrthogonalBranchPath(x1, y1, x2, y2);
+          const pathEl = document.createElementNS(SVG_NS, "path");
+          pathEl.setAttribute("d", ortho.d);
+          pathEl.setAttribute("fill", "none");
+          pathEl.setAttribute("stroke", box.color);
+          pathEl.setAttribute("stroke-width", "2");
+          pathEl.setAttribute("stroke-linecap", "round");
+          pathEl.setAttribute("stroke-linejoin", "round");
+          if (lineStyle === "dashed") {
+            pathEl.setAttribute("stroke-dasharray", "6 5");
+          }
+          if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+          branchesGroup.appendChild(pathEl);
+
+          if (box.node.edgeLabel) {
+            appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+          }
+          continue;
+        }
+
+        if (this.doc.layout === "orgchart" || this.doc.layout === "flowchart") {
+          const isFlow = this.doc.layout === "flowchart";
+          const x1 = parentBox.x;
+          const y1 = parentBox.y + vertAnchorHalfH(parentShape, parentBox.height);
+          const x2 = box.x;
+          const y2 =
+            box.y - vertAnchorHalfH(childShape, box.height) - (isFlow ? 3 : 0);
+          const ortho = buildOrthogonalBranchPath(x1, y1, x2, y2);
+          const pathEl = document.createElementNS(SVG_NS, "path");
+          pathEl.setAttribute("d", ortho.d);
+          pathEl.setAttribute("fill", "none");
+          pathEl.setAttribute("stroke", box.color);
+          pathEl.setAttribute("stroke-width", isFlow ? "2.2" : "2");
+          pathEl.setAttribute("stroke-linecap", "round");
+          pathEl.setAttribute("stroke-linejoin", "round");
+          if (lineStyle === "dashed") {
+            pathEl.setAttribute("stroke-dasharray", "6 5");
+          }
+          if (isFlow) {
+            const arrowId = ensureArrowMarker(box.color);
+            pathEl.setAttribute("marker-end", `url(#${arrowId})`);
+          }
+          if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+          branchesGroup.appendChild(pathEl);
+
+          if (box.node.edgeLabel) {
+            appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+          }
+          continue;
+        }
+
+        if (this.doc.layout === "columns") {
+          if (box.depth === 1) {
+            const x1 = parentBox.x;
+            const y1 = parentBox.y + vertAnchorHalfH(parentShape, parentBox.height);
+            const x2 = box.x;
+            const y2 = box.y - vertAnchorHalfH(childShape, box.height);
+            const ortho = buildOrthogonalBranchPath(x1, y1, x2, y2);
+            const pathEl = document.createElementNS(SVG_NS, "path");
+            pathEl.setAttribute("d", ortho.d);
+            pathEl.setAttribute("fill", "none");
+            pathEl.setAttribute("stroke", box.color);
+            pathEl.setAttribute("stroke-width", "2.2");
+            pathEl.setAttribute("stroke-linecap", "round");
+            pathEl.setAttribute("stroke-linejoin", "round");
+            if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+            branchesGroup.appendChild(pathEl);
+            if (box.node.edgeLabel) {
+              appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+            }
+          } else {
+            // Crisp left-edge L-connector inside each column
+            const childLeftX = box.x - horizAnchorHalfW(childShape, box.width);
+            const stemX =
+              box.depth === 2
+                ? childLeftX - 12
+                : Math.min(
+                    parentBox.x - horizAnchorHalfW(parentShape, parentBox.width) + 10,
+                    childLeftX - 12
+                  );
+            const startY = parentBox.y + vertAnchorHalfH(parentShape, parentBox.height);
+            const r = Math.min(6, Math.max(0, childLeftX - stemX), Math.max(0, box.y - startY));
+            const d = `M ${stemX.toFixed(1)} ${startY.toFixed(1)} L ${stemX.toFixed(1)} ${(box.y - r).toFixed(1)} Q ${stemX.toFixed(1)} ${box.y.toFixed(1)} ${(stemX + r).toFixed(1)} ${box.y.toFixed(1)} L ${childLeftX.toFixed(1)} ${box.y.toFixed(1)}`;
+            const pathEl = document.createElementNS(SVG_NS, "path");
+            pathEl.setAttribute("d", d);
+            pathEl.setAttribute("fill", "none");
+            pathEl.setAttribute("stroke", box.color);
+            pathEl.setAttribute("stroke-width", "1.7");
+            pathEl.setAttribute("stroke-linecap", "round");
+            pathEl.setAttribute("stroke-linejoin", "round");
+            if (lineStyle === "dashed") pathEl.setAttribute("stroke-dasharray", "5 4");
+            if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+            branchesGroup.appendChild(pathEl);
+            if (box.node.edgeLabel) {
+              appendEdgeLabel(box.node.edgeLabel, stemX + 4, box.y - 10, box.color, isDimmed);
+            }
+          }
+          continue;
+        }
+
+        let x1 = parentBox.x;
+        let y1 = parentBox.y;
+        let x2 = box.x;
+        let y2 = box.y;
+        let branchVertical = isTopDown;
+
+        if (this.doc.layout === "timeline") {
+          if (box.depth === 1) {
+            const siblings = this.boxes.filter(
+              (b) => b.parentId === box.parentId && b.depth === 1
+            );
+            const idx = siblings.findIndex((b) => b.node.id === box.node.id);
+            const prevBox = idx > 0 ? siblings[idx - 1] : parentBox;
+            x1 = prevBox.x;
+            y1 = prevBox.y;
+            x2 = box.x;
+            y2 = box.y;
+            branchVertical = false;
+          } else {
+            x1 = parentBox.x;
+            y1 = parentBox.y;
+            x2 = box.x;
+            y2 = box.y;
+            branchVertical = true;
+          }
+        } else if (isTopDown) {
+          y1 = parentBox.y + vertAnchorHalfH(parentShape, parentBox.height);
+          y2 = box.y - vertAnchorHalfH(childShape, box.height);
+        } else if (this.doc.layout !== "radial") {
+          const goesRight = box.x >= parentBox.x;
+          const pHalf = horizAnchorHalfW(parentShape, parentBox.width);
+          const cHalf = horizAnchorHalfW(childShape, box.width);
+          x1 = goesRight ? parentBox.x + pHalf : parentBox.x - pHalf;
+          x2 = goesRight ? box.x - cHalf : box.x + cHalf;
+          if (parentShape === "line") y1 = parentBox.y + parentBox.height / 2 - 1;
+          if (childShape === "line") y2 = box.y + box.height / 2 - 1;
+        }
+
+        const branch = buildBranchPath(x1, y1, x2, y2, lineStyle, box.depth, branchVertical);
+        const pathEl = document.createElementNS(SVG_NS, "path");
+        pathEl.setAttribute("d", branch.d);
+        if (branch.filled) {
+          pathEl.setAttribute("fill", box.color);
+          pathEl.setAttribute("stroke", "none");
+        } else {
+          pathEl.setAttribute("fill", "none");
+          pathEl.setAttribute("stroke", box.color);
+          pathEl.setAttribute("stroke-width", String(branch.strokeWidth));
+          pathEl.setAttribute("stroke-linecap", "round");
+          if (branch.dashArray) {
+            pathEl.setAttribute("stroke-dasharray", branch.dashArray);
+          }
+        }
+        if (isDimmed) {
+          pathEl.setAttribute("opacity", "0.16");
+        }
+        branchesGroup.appendChild(pathEl);
+
+        if (box.node.edgeLabel) {
+          appendEdgeLabel(box.node.edgeLabel, (x1 + x2) / 2, (y1 + y2) / 2, box.color, isDimmed);
+        }
+      }
     }
 
     // 2. Render cross-node connections
@@ -1478,14 +1924,40 @@ export class PureNodeView extends TextFileView {
       const toBox = boxByMetaKey.get(conn.toKey);
       if (!fromBox || !toBox) continue;
 
-      const connPath = buildConnectionPath(fromBox.x, fromBox.y, toBox.x, toBox.y);
+      const isFlowchart = this.doc.layout === "flowchart";
+      const connColor = conn.color || theme.connectionColor;
+      const connMarkerId = ensureArrowMarker(connColor);
+
+      let connPath: { d: string; midX: number; midY: number };
+      if (isFlowchart) {
+        const loopingUp = toBox.y < fromBox.y - 16;
+        const fx = loopingUp
+          ? fromBox.x + horizAnchorHalfW(this.resolveShape(fromBox), fromBox.width)
+          : fromBox.x;
+        const fy = loopingUp
+          ? fromBox.y
+          : fromBox.y + vertAnchorHalfH(this.resolveShape(fromBox), fromBox.height);
+        const tx = loopingUp
+          ? toBox.x + horizAnchorHalfW(this.resolveShape(toBox), toBox.width) + 3
+          : toBox.x;
+        const ty = loopingUp
+          ? toBox.y
+          : toBox.y - vertAnchorHalfH(this.resolveShape(toBox), toBox.height) - 3;
+        connPath = buildOrthogonalConnectionPath(fx, fy, tx, ty);
+      } else {
+        connPath = buildConnectionPath(fromBox.x, fromBox.y, toBox.x, toBox.y);
+      }
+
       const pathEl = document.createElementNS(SVG_NS, "path");
       pathEl.setAttribute("d", connPath.d);
       pathEl.setAttribute("fill", "none");
-      pathEl.setAttribute("stroke", conn.color || theme.connectionColor);
+      pathEl.setAttribute("stroke", connColor);
       pathEl.setAttribute("stroke-width", "2");
-      pathEl.setAttribute("stroke-dasharray", "6 4");
-      pathEl.setAttribute("marker-end", "url(#pn-arrow)");
+      if (!isFlowchart) {
+        pathEl.setAttribute("stroke-dasharray", "6 4");
+      }
+      pathEl.setAttribute("stroke-linejoin", "round");
+      pathEl.setAttribute("marker-end", `url(#${connMarkerId})`);
       pathEl.setAttribute("class", "pn-connection-path");
       connectionsGroup.appendChild(pathEl);
 
@@ -1494,8 +1966,10 @@ export class PureNodeView extends TextFileView {
           cls: "pn-connection-label",
           text: conn.label
         });
-        labelEl.style.left = `${connPath.midX}px`;
-        labelEl.style.top = `${connPath.midY}px`;
+        labelEl.setCssProps({
+          left: `${connPath.midX}px`,
+          top: `${connPath.midY}px`
+        });
       }
     }
 
@@ -1761,7 +2235,7 @@ export class PureNodeView extends TextFileView {
         mountAddHandle("is-right", "right", hasChildren);
       } else {
         const posCls =
-          this.doc.layout === "vertical"
+          this.isTopDownLayout()
             ? "is-bottom"
             : box.side === "left"
               ? "is-left"
@@ -2495,10 +2969,28 @@ export class PureNodeView extends TextFileView {
       });
     });
 
-    // Single-node details (Visual Tags, Node Note, Connections)
+    // Single-node details (Branch Label, Visual Tags, Node Note, Connections)
     if (!isMulti) {
       const found = this.findNodeAndParent(primaryNode.id);
       const parent = found?.parent ?? null;
+
+      // 5b. Branch / Edge Label (great for Flowchart Yes/No branches)
+      if (parent) {
+        const edgeSection = body.createDiv({ cls: "pn-insp-section" });
+        edgeSection.createDiv({ cls: "pn-insp-label", text: "Branch Label" });
+        const edgeInput = edgeSection.createEl("input", {
+          type: "text",
+          cls: "pn-insp-input",
+          placeholder: "e.g. Yes, No, Next"
+        });
+        edgeInput.value = primaryNode.edgeLabel ?? "";
+        edgeInput.onchange = () => {
+          const trimmed = edgeInput.value.trim();
+          this.commitChange(() => {
+            primaryNode.edgeLabel = trimmed.length > 0 ? trimmed : undefined;
+          });
+        };
+      }
 
       // 6. Visual Tags
       const tagSection = body.createDiv({ cls: "pn-insp-section" });
@@ -3286,7 +3778,7 @@ export class PureNodeView extends TextFileView {
           gb.y,
           "dashed",
           1,
-          this.doc.layout === "vertical"
+          this.isTopDownLayout()
         );
         ghost.setAttribute("class", "pn-reparent-ghost");
         ghost.setAttribute("d", branch.d);
@@ -3481,7 +3973,7 @@ export class PureNodeView extends TextFileView {
     this.dragState.dropWorldX = worldX;
     this.dragState.dropWorldY = worldY;
 
-    const isVertical = this.doc.layout === "vertical";
+    const isVertical = this.isTopDownLayout();
     const goesRight = worldX >= parentBox.x;
     const x1 = isVertical
       ? parentBox.x
@@ -3580,11 +4072,18 @@ export class PureNodeView extends TextFileView {
 
     this.addMenuSubmenu(menu, "Layout", "git-fork", (sub) => {
       const layouts: Array<[LayoutMode, string]> = [
-        ["mindmap", "Mind Map"],
-        ["right", "Right Tree"],
-        ["left", "Left Tree"],
-        ["vertical", "Vertical"],
-        ["radial", "Radial"]
+        ["mindmap", "Map (Balanced)"],
+        ["right", "Right"],
+        ["left", "Left"],
+        ["radial", "Radial"],
+        ["brace", "Brace"],
+        ["logic", "Logic"],
+        ["vertical", "Tree"],
+        ["orgchart", "Org Chart"],
+        ["flowchart", "Flowchart"],
+        ["timeline", "Timeline"],
+        ["fishbone", "Fishbone"],
+        ["columns", "Columns"]
       ];
       for (const [val, label] of layouts) {
         sub.addItem((it) =>
@@ -3677,6 +4176,23 @@ export class PureNodeView extends TextFileView {
         .setTitle("Reorganize Layout")
         .setIcon("layout-grid")
         .onClick(() => this.reorganizeAll())
+    );
+    menu.addItem((item) =>
+      item
+        .setTitle("Standardize Mind Map")
+        .setIcon("wand-2")
+        .onClick(() => {
+          void (async () => {
+            const changed = this.standardizeCurrentMap();
+            await this.flushSave();
+            await this.save();
+            new Notice(
+              changed > 0
+                ? `Standardized ${changed} ${changed === 1 ? "node" : "nodes"}.`
+                : "Mind map is already standardized."
+            );
+          })();
+        })
     );
     menu.addSeparator();
     menu.addItem((item) =>

@@ -284,13 +284,22 @@ export function computeLayout(
     const rootBoxes: LayoutNodeBox[] = [];
 
     if (doc.layout === "vertical") {
-      layoutVerticalTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
+      layoutVerticalTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes, VERTICAL_H_GAP, VERTICAL_V_GAP);
+    } else if (doc.layout === "orgchart") {
+      layoutVerticalTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes, 32, 66);
+    } else if (doc.layout === "flowchart") {
+      layoutVerticalTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes, 40, 80);
     } else if (doc.layout === "radial") {
       layoutRadialTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     } else if (doc.layout === "timeline") {
       layoutTimelineTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
+    } else if (doc.layout === "fishbone") {
+      layoutFishboneTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
+    } else if (doc.layout === "columns") {
+      layoutColumnsTree(root, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
     } else {
-      layoutHorizontalTree(root, doc.layout, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes);
+      const hGap = doc.layout === "brace" ? 76 : doc.layout === "logic" ? 68 : H_GAP;
+      layoutHorizontalTree(root, doc.layout, originX, originY, theme, getSize, isFolded, getChildren, countVisible, rootBoxes, hGap);
     }
 
     // Apply per-node manualOffset recursively (dragging a parent moves its subtree cleanly)
@@ -339,7 +348,8 @@ function layoutHorizontalTree(
   isFolded: (n: MindNode, d: number) => boolean,
   getChildren: (n: MindNode) => MindNode[],
   countVisible: (n: MindNode) => number,
-  out: LayoutNodeBox[]
+  out: LayoutNodeBox[],
+  hGap = H_GAP
 ): void {
   const rootSize = getSize(root, 0);
   const rootColor = root.style.branchColor || theme.rootBorder;
@@ -370,7 +380,7 @@ function layoutHorizontalTree(
     const color = child.style.branchColor || paletteColor;
 
     let side: "left" | "right";
-    if (mode === "right") {
+    if (mode === "right" || mode === "brace" || mode === "logic") {
       side = "right";
     } else if (mode === "left") {
       side = "left";
@@ -420,8 +430,8 @@ function layoutHorizontalTree(
     const color = node.style.branchColor || inheritedColor;
     const x =
       side === "right"
-        ? parentEdgeX + H_GAP + s.width / 2
-        : parentEdgeX - H_GAP - s.width / 2;
+        ? parentEdgeX + hGap + s.width / 2
+        : parentEdgeX - hGap - s.width / 2;
 
     const folded = isFolded(node, depth);
     const kids = getChildren(node);
@@ -500,7 +510,9 @@ function layoutVerticalTree(
   isFolded: (n: MindNode, d: number) => boolean,
   getChildren: (n: MindNode) => MindNode[],
   countVisible: (n: MindNode) => number,
-  out: LayoutNodeBox[]
+  out: LayoutNodeBox[],
+  hGap = VERTICAL_H_GAP,
+  vGap = VERTICAL_V_GAP
 ): void {
   const subtreeWidthCache = new Map<string, number>();
   const subtreeWidth = (node: MindNode, depth: number): number => {
@@ -516,7 +528,7 @@ function layoutVerticalTree(
     let total = 0;
     for (let i = 0; i < kids.length; i++) {
       total += subtreeWidth(kids[i], depth + 1);
-      if (i > 0) total += VERTICAL_H_GAP;
+      if (i > 0) total += hGap;
     }
     const res = Math.max(ownW, total);
     subtreeWidthCache.set(node.id, res);
@@ -554,9 +566,9 @@ function layoutVerticalTree(
     if (folded || kids.length === 0) return;
 
     const widths = kids.map((c) => subtreeWidth(c, depth + 1));
-    const totalW = widths.reduce((a, b) => a + b, 0) + VERTICAL_H_GAP * (kids.length - 1);
+    const totalW = widths.reduce((a, b) => a + b, 0) + hGap * (kids.length - 1);
     let curX = centerX - totalW / 2;
-    const nextTopY = y + s.height / 2 + VERTICAL_V_GAP;
+    const nextTopY = y + s.height / 2 + vGap;
 
     for (let i = 0; i < kids.length; i++) {
       const w = widths[i];
@@ -565,7 +577,7 @@ function layoutVerticalTree(
           ? kids[i].style.branchColor || theme.branchPalette[i % theme.branchPalette.length]
           : color;
       place(kids[i], node.id, depth + 1, curX + w / 2, nextTopY, childColor);
-      curX += w + VERTICAL_H_GAP;
+      curX += w + hGap;
     }
   };
 
@@ -877,4 +889,279 @@ function layoutTimelineTree(
 
     curX += slotW + 44;
   });
+}
+
+function layoutFishboneTree(
+  root: MindNode,
+  originX: number,
+  originY: number,
+  theme: ThemeVariant,
+  getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
+  out: LayoutNodeBox[]
+): void {
+  const rootSize = getSize(root, 0);
+  const rootFolded = isFolded(root, 0);
+  const categories = getChildren(root);
+
+  out.push({
+    node: root,
+    parentId: null,
+    rootId: root.id,
+    depth: 0,
+    x: originX,
+    y: originY,
+    width: rootSize.width,
+    height: rootSize.height,
+    color: root.style.branchColor || theme.rootBorder,
+    side: "center",
+    hiddenCount: rootFolded ? countVisible(root) : 0
+  });
+
+  if (rootFolded || categories.length === 0) return;
+
+  interface FlatSub {
+    node: MindNode;
+    parentId: string;
+    depth: number;
+    width: number;
+    height: number;
+    color: string;
+    hiddenCount: number;
+  }
+
+  const RIB_SLOPE = 0.42;
+  const SUB_ROW_GAP = 14;
+  const SUB_INDENT = 22;
+  const RIB_PAD_Y = 36;
+  const RIB_BASE_OFFSET = 110;
+
+  let topRightBound = originX - rootSize.width / 2 - 54;
+  let bottomRightBound = originX - rootSize.width / 2 - 96;
+
+  categories.forEach((cat, idx) => {
+    const dir: -1 | 1 = idx % 2 === 0 ? -1 : 1;
+    const catSize = getSize(cat, 1);
+    const catColor = cat.style.branchColor || theme.branchPalette[idx % theme.branchPalette.length];
+    const catFolded = isFolded(cat, 1);
+
+    const flatSubs: FlatSub[] = [];
+    const collectSubs = (parent: MindNode, depth: number, inheritedColor: string) => {
+      if (isFolded(parent, depth - 1)) return;
+      for (const child of getChildren(parent)) {
+        const s = getSize(child, depth);
+        const col = child.style.branchColor || inheritedColor;
+        const folded = isFolded(child, depth);
+        flatSubs.push({
+          node: child,
+          parentId: parent.id,
+          depth,
+          width: s.width,
+          height: s.height,
+          color: col,
+          hiddenCount: folded ? countVisible(child) : 0
+        });
+        if (!folded) {
+          collectSubs(child, depth + 1, col);
+        }
+      }
+    };
+    if (!catFolded) {
+      collectSubs(cat, 2, catColor);
+    }
+
+    const totalSubH =
+      flatSubs.length > 0
+        ? flatSubs.reduce((acc, s) => acc + s.height, 0) + SUB_ROW_GAP * (flatSubs.length - 1)
+        : 0;
+    const ribHeight = Math.max(RIB_BASE_OFFSET, totalSubH + RIB_PAD_Y * 2 + catSize.height / 2);
+
+    let maxLeftExtent = catSize.width / 2 + ribHeight * RIB_SLOPE;
+    let curRowDist = RIB_PAD_Y;
+    for (const sub of flatSubs) {
+      const distFromSpine = curRowDist + sub.height / 2;
+      const ribXOffset = distFromSpine * RIB_SLOPE;
+      const subLeftExtent = ribXOffset + 32 + (sub.depth - 2) * SUB_INDENT + sub.width;
+      if (subLeftExtent > maxLeftExtent) maxLeftExtent = subLeftExtent;
+      curRowDist += sub.height + SUB_ROW_GAP;
+    }
+
+    const rightBound = dir === -1 ? topRightBound : bottomRightBound;
+    const catRightExtent = Math.max(0, catSize.width / 2 - ribHeight * RIB_SLOPE);
+    const anchorX = rightBound - catRightExtent;
+
+    const catCenterX = anchorX - ribHeight * RIB_SLOPE;
+    const catCenterY = originY + dir * ribHeight;
+
+    out.push({
+      node: cat,
+      parentId: root.id,
+      rootId: root.id,
+      depth: 1,
+      x: catCenterX,
+      y: catCenterY,
+      width: catSize.width,
+      height: catSize.height,
+      color: catColor,
+      side: dir === -1 ? "right" : "left",
+      hiddenCount: catFolded ? countVisible(cat) : 0
+    });
+
+    let subCursor = RIB_PAD_Y;
+    for (const sub of flatSubs) {
+      const distFromSpine = subCursor + sub.height / 2;
+      const ribXAtY = anchorX - distFromSpine * RIB_SLOPE;
+      const subRightEdge = ribXAtY - 30 - (sub.depth - 2) * SUB_INDENT;
+      out.push({
+        node: sub.node,
+        parentId: sub.parentId,
+        rootId: root.id,
+        depth: sub.depth,
+        x: subRightEdge - sub.width / 2,
+        y: originY + dir * distFromSpine,
+        width: sub.width,
+        height: sub.height,
+        color: sub.color,
+        side: "left",
+        hiddenCount: sub.hiddenCount
+      });
+      subCursor += sub.height + SUB_ROW_GAP;
+    }
+
+    const nextRightBound = anchorX - maxLeftExtent - 44;
+    if (dir === -1) {
+      topRightBound = nextRightBound;
+    } else {
+      bottomRightBound = nextRightBound;
+    }
+  });
+}
+
+function layoutColumnsTree(
+  root: MindNode,
+  originX: number,
+  originY: number,
+  theme: ThemeVariant,
+  getSize: (n: MindNode, d: number) => { width: number; height: number },
+  isFolded: (n: MindNode, d: number) => boolean,
+  getChildren: (n: MindNode) => MindNode[],
+  countVisible: (n: MindNode) => number,
+  out: LayoutNodeBox[]
+): void {
+  const rootSize = getSize(root, 0);
+  const rootFolded = isFolded(root, 0);
+  const cols = getChildren(root);
+
+  out.push({
+    node: root,
+    parentId: null,
+    rootId: root.id,
+    depth: 0,
+    x: originX,
+    y: originY,
+    width: rootSize.width,
+    height: rootSize.height,
+    color: root.style.branchColor || theme.rootBorder,
+    side: "center",
+    hiddenCount: rootFolded ? countVisible(root) : 0
+  });
+
+  if (rootFolded || cols.length === 0) return;
+
+  interface FlatColItem {
+    node: MindNode;
+    parentId: string;
+    depth: number;
+    width: number;
+    height: number;
+    color: string;
+    hiddenCount: number;
+  }
+
+  const COL_GAP = 36;
+  const ROW_GAP = 14;
+  const INDENT_STEP = 22;
+
+  const colData = cols.map((colNode, idx) => {
+    const headerSize = getSize(colNode, 1);
+    const colColor = colNode.style.branchColor || theme.branchPalette[idx % theme.branchPalette.length];
+    const headerFolded = isFolded(colNode, 1);
+    const items: FlatColItem[] = [];
+
+    const walkCol = (parent: MindNode, depth: number, inheritedColor: string) => {
+      for (const child of getChildren(parent)) {
+        const s = getSize(child, depth);
+        const c = child.style.branchColor || inheritedColor;
+        const f = isFolded(child, depth);
+        items.push({
+          node: child,
+          parentId: parent.id,
+          depth,
+          width: s.width,
+          height: s.height,
+          color: c,
+          hiddenCount: f ? countVisible(child) : 0
+        });
+        if (!f) walkCol(child, depth + 1, c);
+      }
+    };
+
+    if (!headerFolded) {
+      walkCol(colNode, 2, colColor);
+    }
+
+    let maxW = Math.max(headerSize.width + (colNode.style.halo ? 20 : 0), 140);
+    for (const item of items) {
+      const reqW = (item.depth - 2) * INDENT_STEP + 18 + item.width;
+      if (reqW > maxW) maxW = reqW;
+    }
+
+    return { colNode, headerSize, colColor, headerFolded, items, colWidth: maxW };
+  });
+
+  const totalW =
+    colData.reduce((acc, c) => acc + c.colWidth, 0) + COL_GAP * (colData.length - 1);
+  const maxHeaderH = colData.reduce((m, c) => Math.max(m, c.headerSize.height), 0);
+  const headerCenterY = originY + rootSize.height / 2 + 62 + maxHeaderH / 2;
+
+  let curLeftX = originX - totalW / 2;
+  for (const col of colData) {
+    const colCenterX = curLeftX + col.colWidth / 2;
+    out.push({
+      node: col.colNode,
+      parentId: root.id,
+      rootId: root.id,
+      depth: 1,
+      x: colCenterX,
+      y: headerCenterY,
+      width: col.headerSize.width,
+      height: col.headerSize.height,
+      color: col.colColor,
+      side: "center",
+      hiddenCount: col.headerFolded ? countVisible(col.colNode) : 0
+    });
+
+    let curY = headerCenterY + col.headerSize.height / 2 + 26;
+    for (const item of col.items) {
+      const leftEdge = curLeftX + 18 + (item.depth - 2) * INDENT_STEP;
+      out.push({
+        node: item.node,
+        parentId: item.parentId,
+        rootId: root.id,
+        depth: item.depth,
+        x: leftEdge + item.width / 2,
+        y: curY + item.height / 2,
+        width: item.width,
+        height: item.height,
+        color: item.color,
+        side: "right",
+        hiddenCount: item.hiddenCount
+      });
+      curY += item.height + ROW_GAP;
+    }
+
+    curLeftX += col.colWidth + COL_GAP;
+  }
 }

@@ -14,7 +14,19 @@ export type NodeShape =
   | "honeycomb"
   | "octagon";
 
-export type LayoutMode = "mindmap" | "right" | "left" | "vertical" | "radial" | "timeline";
+export type LayoutMode =
+  | "mindmap"
+  | "right"
+  | "left"
+  | "radial"
+  | "brace"
+  | "logic"
+  | "vertical"
+  | "orgchart"
+  | "flowchart"
+  | "timeline"
+  | "fishbone"
+  | "columns";
 
 export type BranchLineStyle = "tapered" | "uniform" | "dashed";
 
@@ -71,6 +83,8 @@ export interface MindNode {
   listStyle?: "bullet" | "ordered";
   /** Visual tags displayed as pills on the node */
   visualTags?: string[];
+  /** Optional label displayed on the incoming branch from parent (e.g. Yes / No in Flowchart) */
+  edgeLabel?: string;
   /** Collapsed branch state */
   collapsed?: boolean;
   /** Which side of the root this level-1 branch sits on in balanced mindmap mode */
@@ -126,6 +140,7 @@ export interface NodeVisualMeta {
   manualOffset?: { dx: number; dy: number };
   rootPosition?: { x: number; y: number };
   visualTags?: string[];
+  edgeLabel?: string;
 }
 
 export interface SerializedVisualData {
@@ -179,6 +194,11 @@ export interface PureNodeSettings {
   aiApiKey: string;
   aiModel: string;
   aiSkills?: PureAiSkill[];
+  autoStandardizeOnSave: boolean;
+  standardizeTitleCase: boolean;
+  standardizeBoldHeadings: boolean;
+  standardizeHeadingsToBullets: boolean;
+  standardizeCustomWords: string;
 }
 
 export const DEFAULT_SETTINGS: PureNodeSettings = {
@@ -196,5 +216,10 @@ export const DEFAULT_SETTINGS: PureNodeSettings = {
   showInspectorByDefault: true,
   aiProvider: "gemini",
   aiApiKey: "",
-  aiModel: DEFAULT_AI_MODELS.gemini
+  aiModel: DEFAULT_AI_MODELS.gemini,
+  autoStandardizeOnSave: false,
+  standardizeTitleCase: true,
+  standardizeBoldHeadings: true,
+  standardizeHeadingsToBullets: true,
+  standardizeCustomWords: ""
 };

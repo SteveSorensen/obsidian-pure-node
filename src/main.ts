@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureNodeSettings } from "./types";
-import { ensurePureNodeFrontmatter, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
+import { ensurePureNodeFrontmatter, isFileInMindMapsFolder, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
+import { standardizeMarkdownText } from "./standardizer";
 import { PureNodeView, VIEW_TYPE_PURE_NODE } from "./view";
 import { PureNodeSettingTab } from "./settings";
 
@@ -8,6 +9,10 @@ export default class PureNodePlugin extends Plugin {
   public settings: PureNodeSettings = { ...DEFAULT_SETTINGS };
   /** Tracks leaves where the user explicitly switched back to Markdown view */
   private markdownOverrideLeaves = new WeakMap<WorkspaceLeaf, string>();
+  /** Tracks the last active Markdown file so we can auto-standardize mind maps when leaving */
+  private lastActiveMarkdownFile: TFile | null = null;
+  /** Debounced per-file timers for leave-Markdown standardization (avoids racing Linter's lintOnFileChange) */
+  private pendingStandardizeTimers = new Map<string, number>();
 
   public async onload(): Promise<void> {
     await this.loadSettings();
@@ -69,6 +74,51 @@ export default class PureNodePlugin extends Plugin {
       }
     });
 
+    // Command: Standardize current mind map
+    this.addCommand({
+      id: "standardize-current-mindmap",
+      name: "Standardize current mind map",
+      callback: async () => {
+        const pureView = this.app.workspace.getActiveViewOfType(PureNodeView);
+        if (pureView) {
+          const changed = pureView.standardizeCurrentMap();
+          new Notice(
+            changed > 0
+              ? `Standardized ${changed} ${changed === 1 ? "node" : "nodes"}.`
+              : "Mind map is already standardized."
+          );
+          return;
+        }
+        const file = this.app.workspace.getActiveFile();
+        if (!file || file.extension !== "md") {
+          new Notice("Open a mind map or Markdown note first.");
+          return;
+        }
+        let changedCount = 0;
+        await this.app.vault.process(file, (content) => {
+          const result = standardizeMarkdownText(content, this.settings);
+          changedCount = result.changedCount;
+          return result.changedCount > 0 ? result.content : content;
+        });
+        if (changedCount > 0) {
+          new Notice(
+            `Standardized ${changedCount} ${changedCount === 1 ? "line" : "lines"} in ${file.basename}.`
+          );
+        } else {
+          new Notice(`${file.basename} is already standardized.`);
+        }
+      }
+    });
+
+    // Command: Batch standardize all mind maps in the configured Mind Maps folder
+    this.addCommand({
+      id: "standardize-all-mindmaps",
+      name: "Standardize all mind maps in folder",
+      callback: async () => {
+        await this.standardizeAllMindMapsInFolder();
+      }
+    });
+
     // Add "Open as Mind Map" item to file context menu
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
@@ -89,6 +139,7 @@ export default class PureNodePlugin extends Plugin {
     // Auto-open files with pure-node: true or inside the configured Mind Maps folder
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
+        this.maybeStandardizePreviousMarkdownFile(leaf);
         this.attachMarkdownHeaderButtons();
         if (!leaf) return;
         this.maybeSwitchToPureNode(leaf);
@@ -99,6 +150,7 @@ export default class PureNodePlugin extends Plugin {
       this.app.workspace.on("file-open", () => {
         this.attachMarkdownHeaderButtons();
         const leaf = this.app.workspace.getMostRecentLeaf();
+        this.maybeStandardizePreviousMarkdownFile(leaf);
         if (leaf) {
           this.maybeSwitchToPureNode(leaf);
         }
@@ -122,6 +174,10 @@ export default class PureNodePlugin extends Plugin {
   }
 
   public onunload(): void {
+    for (const timer of this.pendingStandardizeTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.pendingStandardizeTimers.clear();
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (!(leaf.view instanceof MarkdownView)) return;
       leaf.view.containerEl
@@ -180,6 +236,67 @@ export default class PureNodePlugin extends Plugin {
     }
   }
 
+  private maybeStandardizePreviousMarkdownFile(
+    nextLeaf: WorkspaceLeaf | null
+  ): void {
+    const prevFile = this.lastActiveMarkdownFile;
+    const nextFile =
+      nextLeaf && nextLeaf.view instanceof MarkdownView ? nextLeaf.view.file : null;
+    this.lastActiveMarkdownFile = nextFile;
+
+    // Cancel any pending background standardization for the file the user just focused
+    const focusedPath =
+      nextLeaf?.view instanceof MarkdownView
+        ? nextLeaf.view.file?.path
+        : nextLeaf?.view instanceof PureNodeView
+          ? nextLeaf.view.file?.path
+          : undefined;
+    if (focusedPath) {
+      const existingTimer = this.pendingStandardizeTimers.get(focusedPath);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+        this.pendingStandardizeTimers.delete(focusedPath);
+      }
+    }
+
+    if (!this.settings.autoStandardizeOnSave || !prevFile) return;
+    if (nextFile && nextFile.path === prevFile.path) return;
+    // Skip if PureNodeView is now opening this exact file (setViewData handles it)
+    if (
+      nextLeaf &&
+      nextLeaf.view instanceof PureNodeView &&
+      nextLeaf.view.file?.path === prevFile.path
+    ) {
+      return;
+    }
+
+    const cache = this.app.metadataCache.getFileCache(prevFile);
+    if (!shouldAutoOpenAsPureNode(cache?.frontmatter, this.settings, prevFile.path)) {
+      return;
+    }
+
+    // Defer slightly so Obsidian Linter's lintOnFileChange completes first,
+    // then apply atomically via vault.process() to prevent any write race.
+    const prevPath = prevFile.path;
+    const existing = this.pendingStandardizeTimers.get(prevPath);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    const timer = window.setTimeout(() => {
+      this.pendingStandardizeTimers.delete(prevPath);
+      // Skip if the user returned to this file in Markdown or PureNode view
+      const activeFile = this.app.workspace.getActiveFile();
+      if (activeFile && activeFile.path === prevPath) return;
+      const target = this.app.vault.getAbstractFileByPath(prevPath);
+      if (!(target instanceof TFile)) return;
+      void this.app.vault.process(target, (content) => {
+        const result = standardizeMarkdownText(content, this.settings);
+        return result.changedCount > 0 ? result.content : content;
+      });
+    }, 500);
+    this.pendingStandardizeTimers.set(prevPath, timer);
+  }
+
   private attachMarkdownHeaderButtons(): void {
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (!(leaf.view instanceof MarkdownView)) return;
@@ -233,5 +350,46 @@ export default class PureNodePlugin extends Plugin {
     const file = await this.app.vault.create(candidate, initialContent);
     const leaf = this.app.workspace.getLeaf(false);
     await this.switchLeafToMindMap(leaf, file);
+  }
+
+  public async standardizeAllMindMapsInFolder(): Promise<void> {
+    const folder = normalizeFolderPath(this.settings.mindMapsFolder);
+    if (!folder) {
+      new Notice("Configure a Mind Maps folder in settings first.");
+      return;
+    }
+
+    const mdFiles = this.app.vault
+      .getMarkdownFiles()
+      .filter((f) => isFileInMindMapsFolder(f.path, folder));
+
+    if (mdFiles.length === 0) {
+      new Notice(`No Markdown files found in ${folder}.`);
+      return;
+    }
+
+    let updatedFiles = 0;
+    let totalChanges = 0;
+
+    for (const file of mdFiles) {
+      let fileChanges = 0;
+      await this.app.vault.process(file, (content) => {
+        const result = standardizeMarkdownText(content, this.settings);
+        fileChanges = result.changedCount;
+        return result.changedCount > 0 ? result.content : content;
+      });
+      if (fileChanges > 0) {
+        updatedFiles += 1;
+        totalChanges += fileChanges;
+      }
+    }
+
+    if (updatedFiles === 0) {
+      new Notice(`All ${mdFiles.length} mind maps in ${folder} are already standardized.`);
+    } else {
+      new Notice(
+        `Standardized ${updatedFiles} of ${mdFiles.length} mind maps (${totalChanges} ${totalChanges === 1 ? "change" : "changes"}).`
+      );
+    }
   }
 }

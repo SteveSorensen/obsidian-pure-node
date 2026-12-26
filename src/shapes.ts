@@ -1,4 +1,4 @@
-import { BranchLineStyle, NodeShape } from "./types";
+import { BranchLineStyle, LayoutMode, NodeShape } from "./types";
 
 export interface ShapeDefinition {
   id: NodeShape;
@@ -329,6 +329,300 @@ export function buildConnectionPath(
     midX,
     midY
   };
+}
+
+/**
+ * Generates a crisp 90° orthogonal vertical elbow path (for Org Chart & Flowchart)
+ * with subtle rounded corners and an ideal midpoint for edge labels.
+ */
+export function buildOrthogonalBranchPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  busY?: number
+): { d: string; labelX: number; labelY: number } {
+  const midY = busY ?? y1 + (y2 - y1) * 0.48;
+  const dx = x2 - x1;
+
+  if (Math.abs(dx) < 2) {
+    return {
+      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+      labelX: x1,
+      labelY: (y1 + y2) / 2
+    };
+  }
+
+  const signX = dx > 0 ? 1 : -1;
+  const signY1 = midY >= y1 ? 1 : -1;
+  const signY2 = y2 >= midY ? 1 : -1;
+  const r = Math.min(
+    8,
+    Math.abs(dx) / 2,
+    Math.abs(midY - y1) / 2,
+    Math.abs(y2 - midY) / 2
+  );
+
+  const d = [
+    `M ${x1.toFixed(1)} ${y1.toFixed(1)}`,
+    `L ${x1.toFixed(1)} ${(midY - signY1 * r).toFixed(1)}`,
+    `Q ${x1.toFixed(1)} ${midY.toFixed(1)} ${(x1 + signX * r).toFixed(1)} ${midY.toFixed(1)}`,
+    `L ${(x2 - signX * r).toFixed(1)} ${midY.toFixed(1)}`,
+    `Q ${x2.toFixed(1)} ${midY.toFixed(1)} ${x2.toFixed(1)} ${(midY + signY2 * r).toFixed(1)}`,
+    `L ${x2.toFixed(1)} ${y2.toFixed(1)}`
+  ].join(" ");
+
+  return {
+    d,
+    labelX: x2,
+    labelY: midY + (y2 - midY) * 0.45
+  };
+}
+
+/**
+ * Generates a crisp 90° horizontal orthogonal elbow path (for Logic layout)
+ * with subtle rounded corners and an ideal midpoint for edge labels.
+ */
+export function buildHorizontalOrthogonalBranchPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): { d: string; labelX: number; labelY: number } {
+  const midX = x1 + (x2 - x1) * 0.48;
+  const dy = y2 - y1;
+
+  if (Math.abs(dy) < 2) {
+    return {
+      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+      labelX: (x1 + x2) / 2,
+      labelY: y1 - 10
+    };
+  }
+
+  const signY = dy > 0 ? 1 : -1;
+  const signX1 = midX >= x1 ? 1 : -1;
+  const signX2 = x2 >= midX ? 1 : -1;
+  const r = Math.min(
+    8,
+    Math.abs(dy) / 2,
+    Math.abs(midX - x1) / 2,
+    Math.abs(x2 - midX) / 2
+  );
+
+  const d = [
+    `M ${x1.toFixed(1)} ${y1.toFixed(1)}`,
+    `L ${(midX - signX1 * r).toFixed(1)} ${y1.toFixed(1)}`,
+    `Q ${midX.toFixed(1)} ${y1.toFixed(1)} ${midX.toFixed(1)} ${(y1 + signY * r).toFixed(1)}`,
+    `L ${midX.toFixed(1)} ${(y2 - signY * r).toFixed(1)}`,
+    `Q ${midX.toFixed(1)} ${y2.toFixed(1)} ${(midX + signX2 * r).toFixed(1)} ${y2.toFixed(1)}`,
+    `L ${x2.toFixed(1)} ${y2.toFixed(1)}`
+  ].join(" ");
+
+  return {
+    d,
+    labelX: midX + (x2 - midX) * 0.48,
+    labelY: y2 - 10
+  };
+}
+
+/**
+ * Generates a 90° orthogonal cross-connection path for Flowchart merges & loops.
+ */
+export function buildOrthogonalConnectionPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): { d: string; midX: number; midY: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const r = 8;
+
+  // If looping upward (target above source), route cleanly out to the right and back in
+  if (dy < -16) {
+    const outX = Math.max(x1, x2) + 56;
+    const d = [
+      `M ${x1.toFixed(1)} ${y1.toFixed(1)}`,
+      `L ${(outX - r).toFixed(1)} ${y1.toFixed(1)}`,
+      `Q ${outX.toFixed(1)} ${y1.toFixed(1)} ${outX.toFixed(1)} ${(y1 - r).toFixed(1)}`,
+      `L ${outX.toFixed(1)} ${(y2 + r).toFixed(1)}`,
+      `Q ${outX.toFixed(1)} ${y2.toFixed(1)} ${(outX - r).toFixed(1)} ${y2.toFixed(1)}`,
+      `L ${x2.toFixed(1)} ${y2.toFixed(1)}`
+    ].join(" ");
+    return { d, midX: outX, midY: (y1 + y2) / 2 };
+  }
+
+  // Otherwise route down-over-down (or straight if aligned)
+  if (Math.abs(dx) < 2) {
+    return {
+      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+      midX: x1,
+      midY: (y1 + y2) / 2
+    };
+  }
+  const res = buildOrthogonalBranchPath(x1, y1, x2, y2);
+  return { d: res.d, midX: (x1 + x2) / 2, midY: y1 + dy * 0.48 };
+}
+
+/**
+ * Generates a sleek curly-brace `{` connector grouping a parent's children on the right.
+ */
+export function buildBraceGroupPath(
+  parentRightX: number,
+  parentY: number,
+  childLeftX: number,
+  childYs: number[]
+): string {
+  if (childYs.length === 0) return "";
+  if (childYs.length === 1) {
+    const cy = childYs[0];
+    const midX = (parentRightX + childLeftX) / 2;
+    return `M ${parentRightX.toFixed(1)} ${parentY.toFixed(1)} C ${midX.toFixed(1)} ${parentY.toFixed(1)}, ${midX.toFixed(1)} ${cy.toFixed(1)}, ${childLeftX.toFixed(1)} ${cy.toFixed(1)}`;
+  }
+
+  const minY = Math.min(...childYs);
+  const maxY = Math.max(...childYs);
+  const span = childLeftX - parentRightX;
+  const stemX = parentRightX + span * 0.34;
+  const braceX = parentRightX + span * 0.54;
+  const tickEndX = childLeftX - 4;
+  const r = Math.min(12, Math.max(4, (maxY - minY) * 0.14), span * 0.22);
+
+  const midY = Math.max(minY + r, Math.min(maxY - r, parentY));
+  const parts: string[] = [
+    // Short stem from parent edge to brace tip
+    `M ${parentRightX.toFixed(1)} ${parentY.toFixed(1)} L ${stemX.toFixed(1)} ${midY.toFixed(1)}`,
+    // Upper arm of '{'
+    `M ${stemX.toFixed(1)} ${midY.toFixed(1)}`,
+    `Q ${braceX.toFixed(1)} ${midY.toFixed(1)} ${braceX.toFixed(1)} ${(midY - r).toFixed(1)}`,
+    `L ${braceX.toFixed(1)} ${(minY + r).toFixed(1)}`,
+    `Q ${braceX.toFixed(1)} ${minY.toFixed(1)} ${tickEndX.toFixed(1)} ${minY.toFixed(1)}`,
+    // Lower arm of '{'
+    `M ${stemX.toFixed(1)} ${midY.toFixed(1)}`,
+    `Q ${braceX.toFixed(1)} ${midY.toFixed(1)} ${braceX.toFixed(1)} ${(midY + r).toFixed(1)}`,
+    `L ${braceX.toFixed(1)} ${(maxY - r).toFixed(1)}`,
+    `Q ${braceX.toFixed(1)} ${maxY.toFixed(1)} ${tickEndX.toFixed(1)} ${maxY.toFixed(1)}`
+  ];
+
+  // Subtle horizontal ticks to intermediate children so every node clearly attaches
+  for (const cy of childYs) {
+    if (cy > minY + 4 && cy < maxY - 4) {
+      parts.push(`M ${braceX.toFixed(1)} ${cy.toFixed(1)} L ${tickEndX.toFixed(1)} ${cy.toFixed(1)}`);
+    }
+  }
+
+  return parts.join(" ");
+}
+
+/**
+ * Crisp 16x16 SVG icon representing each Pure Node layout for the Layout dropdown & popover.
+ */
+export function appendLayoutIconSvg(parent: HTMLElement, layout: LayoutMode): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.5");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const addPath = (d: string, fill?: string) => {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    if (fill) p.setAttribute("fill", fill);
+    svg.appendChild(p);
+  };
+  const addRect = (x: number, y: number, w: number, h: number, rx = 1) => {
+    const r = document.createElementNS(ns, "rect");
+    r.setAttribute("x", String(x));
+    r.setAttribute("y", String(y));
+    r.setAttribute("width", String(w));
+    r.setAttribute("height", String(h));
+    r.setAttribute("rx", String(rx));
+    svg.appendChild(r);
+  };
+  const addCircle = (cx: number, cy: number, rad: number, fill?: string) => {
+    const c = document.createElementNS(ns, "circle");
+    c.setAttribute("cx", String(cx));
+    c.setAttribute("cy", String(cy));
+    c.setAttribute("r", String(rad));
+    if (fill) c.setAttribute("fill", fill);
+    svg.appendChild(c);
+  };
+
+  switch (layout) {
+    case "mindmap":
+      addCircle(9, 9, 2.2);
+      addPath("M 6.8 9 C 5 9 4.5 5.5 2.5 5.5 M 6.8 9 C 5 9 4.5 12.5 2.5 12.5");
+      addPath("M 11.2 9 C 13 9 13.5 5.5 15.5 5.5 M 11.2 9 C 13 9 13.5 12.5 15.5 12.5");
+      break;
+    case "right":
+      addRect(2, 7.2, 3.6, 3.6, 1);
+      addPath("M 5.6 9 C 8.5 9 9 4.5 12 4.5 H 15.5 M 5.6 9 H 15.5 M 5.6 9 C 8.5 9 9 13.5 12 13.5 H 15.5");
+      break;
+    case "left":
+      addRect(12.4, 7.2, 3.6, 3.6, 1);
+      addPath("M 12.4 9 C 9.5 9 9 4.5 6 4.5 H 2.5 M 12.4 9 H 2.5 M 12.4 9 C 9.5 9 9 13.5 6 13.5 H 2.5");
+      break;
+    case "radial":
+      addCircle(9, 9, 2.2);
+      addPath("M 9 6.8 V 3 M 9 11.2 V 15 M 6.8 9 H 3 M 11.2 9 H 15 M 7.4 7.4 L 4.6 4.6 M 10.6 10.6 L 13.4 13.4");
+      break;
+    case "brace":
+      addPath("M 3 9 H 5.5 M 9 3.5 C 7 3.5 7 5 7 6.8 C 7 8.2 6.2 9 5.5 9 C 6.2 9 7 9.8 7 11.2 C 7 13 7 14.5 9 14.5");
+      addPath("M 11 4.5 H 15.5 M 11 9 H 15.5 M 11 13.5 H 15.5");
+      break;
+    case "logic":
+      addRect(2, 7.2, 3.6, 3.6, 0.8);
+      addPath("M 5.6 9 H 9.2 M 9.2 4.5 V 13.5 M 9.2 4.5 H 15.5 M 9.2 9 H 15.5 M 9.2 13.5 H 15.5");
+      break;
+    case "vertical":
+      addRect(6.5, 2, 5, 3.2, 1);
+      addPath("M 9 5.2 C 9 9 4 8.5 4 12.5 M 9 5.2 V 12.5 M 9 5.2 C 9 9 14 8.5 14 12.5");
+      addCircle(4, 14, 1.3);
+      addCircle(9, 14, 1.3);
+      addCircle(14, 14, 1.3);
+      break;
+    case "orgchart":
+      addRect(6.5, 2, 5, 3.2, 0.8);
+      addPath("M 9 5.2 V 8.8 M 3.8 8.8 H 14.2 M 3.8 8.8 V 12 M 9 8.8 V 12 M 14.2 8.8 V 12");
+      addRect(2, 12, 3.6, 3.2, 0.7);
+      addRect(7.2, 12, 3.6, 3.2, 0.7);
+      addRect(12.4, 12, 3.6, 3.2, 0.7);
+      break;
+    case "flowchart":
+      addRect(6.2, 1.8, 5.6, 3, 1.5);
+      addPath("M 9 4.8 V 7 M 9 7 L 12 9.5 L 9 12 L 6 9.5 Z");
+      addPath("M 6 9.5 H 3.5 V 13.8 M 12 9.5 H 14.5 V 13.8");
+      addPath("M 2.3 12.8 L 3.5 14.4 L 4.7 12.8 M 13.3 12.8 L 14.5 14.4 L 15.7 12.8");
+      break;
+    case "timeline":
+      addPath("M 2 9 H 16");
+      addCircle(5, 9, 1.6, "currentColor");
+      addCircle(10, 9, 1.6, "currentColor");
+      addCircle(14, 9, 1.6, "currentColor");
+      addPath("M 5 7.4 V 4.5 M 10 10.6 V 13.5 M 14 7.4 V 4.5");
+      break;
+    case "fishbone":
+      addPath("M 2 9 H 13.5");
+      addPath("M 13.5 6.5 L 16.2 9 L 13.5 11.5 Z");
+      addPath("M 11.2 9 L 8.5 3.5 M 7 9 L 4.3 3.5 M 9.2 9 L 6.5 14.5 M 5 9 L 2.5 14.5");
+      break;
+    case "columns":
+      addRect(2, 2.5, 4, 13, 1);
+      addRect(7, 2.5, 4, 13, 1);
+      addRect(12, 2.5, 4, 13, 1);
+      addPath("M 2 6 H 6 M 7 6 H 11 M 12 6 H 16");
+      break;
+  }
+
+  parent.appendChild(svg);
+  return svg;
 }
 
 /**

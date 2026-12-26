@@ -1,6 +1,6 @@
 # Pure Node
 
-Pure Node is a visual mind mapping, brainstorming, and outlining plugin for Obsidian—inspired by MindNode, XMind, and FreeMind—built directly on clean, portable Markdown files. Every mind map is a standard Markdown note—headings, bullets, numbered lists, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes—paired with a live visual canvas supporting 12 node shapes, 6 layouts (map, tree, radial, timeline, left, right), tapered organic branches, freeform drag-and-reparent, a live Outline sidebar, and optional desktop-only AI tools with editable skills. Pure Node works completely standalone on any note in your vault and integrates seamlessly with **Pure Tasks** and the rest of the **Pure** plugin suite.
+Pure Node is a visual mind mapping, brainstorming, and outlining plugin for Obsidian—inspired by MindNode, XMind, and FreeMind—built directly on clean, portable Markdown files. Every mind map is a standard Markdown note—headings, bullets, numbered lists, `- [ ]` tasks, `[[wikilinks]]`, and paragraph notes—paired with a live visual canvas supporting 12 node shapes, 12 layouts across Mind Maps (`Map`, `Right`, `Left`, `Radial`, `Brace`, `Logic`) and Diagrams (`Tree`, `Org Chart`, `Flowchart`, `Timeline`, `Fishbone`, `Columns`), tapered organic branches, freeform drag-and-reparent, a live Outline sidebar, and optional desktop-only AI tools with editable skills. Pure Node works completely standalone on any note in your vault and integrates seamlessly with **Pure Tasks** and the rest of the **Pure** plugin suite.
 
 [![Buy me a coffee](assets/buy-me-a-coffee.svg)](https://buymeacoffee.com/stevesorensen)
 
@@ -38,7 +38,7 @@ Open **View Options > Map** from the top-right toolbar to customize the structur
 
 ![Pure Node Map Inspector](assets/map-inspector.png)
 
-- **6 automatic layouts:** Switch instantly between **Map** (balanced left/right), **Right**, **Left**, **Tree** (top-down), **Radial**, and **Timeline**, with a one-click **Tidy** button that cleanly spaces nodes (accounting for Halo Rings and shapes).
+- **12 automatic layouts:** Switch instantly via the visual **Layout** dropdown between 6 **Mind Maps** (**Map**, **Right**, **Left**, **Radial**, **Brace**, **Logic**) and 6 **Diagrams** (**Tree**, **Org Chart**, **Flowchart** with orthogonal arrows and loop routing, **Timeline**, **Fishbone**, and **Columns**), with a one-click **Tidy** button that cleanly spaces nodes (accounting for Halo Rings and shapes).
 - **Depth & focus controls:** Limit visible heading/outline depth (`1`–`6` or `All`), isolate the active branch with **Focus Mode**, dim UI chrome with **Zen Mode**, or toggle **Hide Completed Tasks**, **Branch Counts**, **Background Dots**, and **Raised Shadow**.
 - **Themes & per-map Appearance:** Choose from built-in color palettes (including **Rainbow** with one-click color reset), set per-map **Appearance** (`Auto`, `Light`, or `Dark`) independent of your system theme, and pick custom Canvas and Outline colors.
 
@@ -50,7 +50,7 @@ Select any node (or multi-select with `Shift+Drag` marquee / `Cmd/Ctrl+Click`) a
 
 - **12 node shapes:** Rounded, Pill, Rectangle, Oval, Circle, Line (underline), Star, Cloud, Diamond, Hexagon, Honeycomb, and Octagon—with edge-anchored connectors that cleanly meet every shape.
 - **Fill, contrast & highlights:** Choose **Branch Color**, 3-way **Fill** (`None`, `Soft`, or `Solid`) with automatic WCAG text contrast plus manual **Text Color** override, **Branch Line** style (`Tapered`, `Uniform`, or `Dashed`), **Border** toggle, and **Halo Ring** emphasis for key nodes.
-- **Tasks, visual tags & notes:** Toggle any node between plain text and a `- [ ]` task, attach comma-separated **Visual Tags** (such as `Idea` or `Priority`), or add paragraph **Node Notes** beneath headings without cluttering the map.
+- **Tasks, branch labels, visual tags & notes:** Toggle any node between plain text and a `- [ ]` task, add **Branch Labels** (such as `Yes`, `No`, or `Next` for Flowchart and diagram edges), attach comma-separated **Visual Tags** (such as `Idea` or `Priority`), or add paragraph **Node Notes** beneath headings without cluttering the map.
 
 ## Desktop-Only Pure Node AI (BYO API Key)
 
