@@ -4868,7 +4868,7 @@ export class PureNodeView extends TextFileView {
     const placeholder = isKickstart
       ? "Kickstart a mind map about…"
       : activeSkill
-        ? `${activeSkill.label} — optional extra detail…`
+        ? "Add optional context or press Enter…"
         : `Ask AI about "${cleanTargetName}"…`;
 
     const input = topRow.createEl("input", {
