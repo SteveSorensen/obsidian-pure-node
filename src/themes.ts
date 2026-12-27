@@ -1,4 +1,4 @@
-import { ThemeId } from "./types";
+import { MapFontId, ThemeId } from "./types";
 
 export interface ThemeVariant {
   canvasBg: string;
@@ -260,3 +260,47 @@ export const CANVAS_BG_SWATCHES: string[] = [
   "#0f172a",
   "#000000"
 ];
+
+export interface MapFontDefinition {
+  id: MapFontId;
+  label: string;
+  stack: string | null;
+}
+
+export const MAP_FONTS: MapFontDefinition[] = [
+  {
+    id: "default",
+    label: "Default",
+    stack: null
+  },
+  {
+    id: "rounded",
+    label: "Rounded",
+    stack: 'ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", Quicksand, sans-serif'
+  },
+  {
+    id: "serif",
+    label: "Editorial Serif",
+    stack: '"New York", "Iowan Old Style", Georgia, "Times New Roman", serif'
+  },
+  {
+    id: "geometric",
+    label: "Geometric",
+    stack: '"Avenir Next", Avenir, Futura, "Century Gothic", sans-serif'
+  },
+  {
+    id: "chalk",
+    label: "Chalkboard",
+    stack: '"Chalkboard SE", "Marker Felt", "Comic Neue", "Bradley Hand", cursive'
+  },
+  {
+    id: "mono",
+    label: "Mono",
+    stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+  }
+];
+
+export function resolveMapFontStack(fontId?: MapFontId): string | null {
+  if (!fontId || fontId === "default") return null;
+  return MAP_FONTS.find((f) => f.id === fontId)?.stack ?? null;
+}

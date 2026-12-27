@@ -332,13 +332,18 @@ export function standardizeDocument(
     let effectiveOrigin = node.origin;
     let effectiveHeadingLevel = node.headingLevel;
 
-    // 1. Root is always an H1 heading
-    if (depth === 0 && (node.origin !== "heading" || node.headingLevel !== 1)) {
+    // 1. Root is always an H1 heading (never a Markdown task bullet)
+    if (
+      depth === 0 &&
+      (node.origin !== "heading" || node.headingLevel !== 1 || node.isTask)
+    ) {
       effectiveOrigin = "heading";
       effectiveHeadingLevel = 1;
       if (!dryRun) {
         node.origin = "heading";
         node.headingLevel = 1;
+        node.isTask = undefined;
+        node.taskChecked = undefined;
       }
       nodeChanged = true;
     }

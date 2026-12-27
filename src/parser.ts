@@ -381,6 +381,14 @@ export function parseMarkdownToDocument(
       visualData.borderWeight === "bold"
         ? visualData.borderWeight
         : undefined,
+    fontFamily:
+      visualData.fontFamily === "rounded" ||
+      visualData.fontFamily === "serif" ||
+      visualData.fontFamily === "geometric" ||
+      visualData.fontFamily === "chalk" ||
+      visualData.fontFamily === "mono"
+        ? visualData.fontFamily
+        : undefined,
     maxDepth:
       typeof visualData.maxDepth === "number" && visualData.maxDepth > 0
         ? Math.floor(visualData.maxDepth)
@@ -415,7 +423,7 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
 
   const writeNode = (node: MindNode, depth: number, listDepth: number, orderNum?: number) => {
     const useHeading =
-      node.origin === "heading" && !node.isTask && listDepth === 0 && depth <= 5;
+      depth === 0 || (node.origin === "heading" && !node.isTask && listDepth === 0 && depth <= 5);
 
     if (useHeading) {
       const level = Math.min(6, Math.max(1, node.headingLevel ?? depth + 1));
@@ -463,6 +471,8 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     const root = doc.roots[i];
     root.origin = "heading";
     root.headingLevel = 1;
+    root.isTask = undefined;
+    root.taskChecked = undefined;
     writeNode(root, 0, 0);
   }
 
@@ -546,6 +556,9 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
         : {}),
     ...(doc.borderWeight && doc.borderWeight !== "normal"
       ? { borderWeight: doc.borderWeight }
+      : {}),
+    ...(doc.fontFamily && doc.fontFamily !== "default"
+      ? { fontFamily: doc.fontFamily }
       : {}),
     ...(doc.maxDepth && doc.maxDepth > 0 ? { maxDepth: doc.maxDepth } : {})
   };

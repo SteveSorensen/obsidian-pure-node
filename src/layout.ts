@@ -1,5 +1,5 @@
 import { LayoutMode, LayoutNodeBox, MindMapDocument, MindNode } from "./types";
-import { ThemeVariant } from "./themes";
+import { ThemeVariant, resolveMapFontStack } from "./themes";
 
 const H_GAP = 64;
 const V_GAP = 18;
@@ -199,8 +199,8 @@ export function isNodeHiddenByCompletedFilter(
   isRoot = false
 ): boolean {
   if (isRoot) return false;
-  if (node.isTask) {
-    return Boolean(node.taskChecked);
+  if (node.isTask && node.taskChecked) {
+    return true;
   }
   if (node.children.length === 0) return false;
   return node.children.every((child) => isNodeHiddenByCompletedFilter(child, false));
@@ -240,7 +240,8 @@ export function computeLayout(
   theme: ThemeVariant,
   expandedOverrideIds?: Set<string>,
   hideCompletedTasks = false,
-  showBranchCounts = true
+  showBranchCounts = true,
+  lockedRootY?: ReadonlyMap<string, number>
 ): { boxes: LayoutNodeBox[]; boxMap: Map<string, LayoutNodeBox> } {
   const boxes: LayoutNodeBox[] = [];
   const boxMap = new Map<string, LayoutNodeBox>();
@@ -248,7 +249,7 @@ export function computeLayout(
   const hiddenCache = new Map<string, boolean>();
   const visibleChildrenCache = new Map<string, MindNode[]>();
   const descCountCache = new Map<string, number>();
-  const fontFamily = getInterfaceFontFamily();
+  const fontFamily = resolveMapFontStack(doc.fontFamily) ?? getInterfaceFontFamily();
   const maxDepth = doc.maxDepth && doc.maxDepth > 0 ? doc.maxDepth : 0;
 
   const isHidden = (n: MindNode): boolean => {
@@ -256,8 +257,8 @@ export function computeLayout(
     const cached = hiddenCache.get(n.id);
     if (cached !== undefined) return cached;
     let hidden = false;
-    if (n.isTask) {
-      hidden = Boolean(n.taskChecked);
+    if (n.isTask && n.taskChecked) {
+      hidden = true;
     } else if (n.children.length > 0) {
       hidden = n.children.every((child) => isHidden(child));
     }
@@ -339,8 +340,13 @@ export function computeLayout(
 
   for (let rIdx = 0; rIdx < doc.roots.length; rIdx++) {
     const root = doc.roots[rIdx];
+    const lockedY = lockedRootY?.get(root.id);
     const originX = root.rootPosition ? root.rootPosition.x : 0;
-    const originY = root.rootPosition ? root.rootPosition.y : cursorY;
+    const originY = root.rootPosition
+      ? root.rootPosition.y
+      : lockedY !== undefined
+        ? lockedY
+        : cursorY;
 
     const rootBoxes: LayoutNodeBox[] = [];
 
@@ -393,7 +399,13 @@ export function computeLayout(
     }
 
     // Prevent auto-stacked roots from overlapping the previous root's bounding box
-    if (!root.rootPosition && hasAutoRoot && Number.isFinite(rootMinY) && rootMinY < cursorY) {
+    if (
+      !root.rootPosition &&
+      lockedY === undefined &&
+      hasAutoRoot &&
+      Number.isFinite(rootMinY) &&
+      rootMinY < cursorY
+    ) {
       const shiftY = cursorY - rootMinY;
       for (const box of rootBoxes) {
         box.y += shiftY;

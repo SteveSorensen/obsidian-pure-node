@@ -36,6 +36,8 @@ export type MapColorScheme = "auto" | "light" | "dark";
 
 export type MapShadowLevel = "off" | "soft" | "raised";
 
+export type MapFontId = "default" | "rounded" | "serif" | "geometric" | "chalk" | "mono";
+
 export type BorderWeight = "thin" | "normal" | "bold";
 
 export type ThemeId =
@@ -145,6 +147,8 @@ export interface MindMapDocument {
   shadowLevel?: MapShadowLevel;
   /** Map-wide default shape border thickness ("thin" | "normal" | "bold"; defaults to "normal") */
   borderWeight?: BorderWeight;
+  /** Optional per-map canvas font preset ("default" follows Obsidian interface font) */
+  fontFamily?: MapFontId;
   /** Optional view-only depth limit (1 = root only, 2 = 2 levels, undefined/0 = all levels) */
   maxDepth?: number;
   connections: NodeConnection[];
@@ -185,6 +189,7 @@ export interface SerializedVisualData {
   flatStyle?: boolean;
   shadowLevel?: MapShadowLevel;
   borderWeight?: BorderWeight;
+  fontFamily?: MapFontId;
   maxDepth?: number;
   nodes?: Record<string, NodeVisualMeta>;
   connections?: NodeConnection[];

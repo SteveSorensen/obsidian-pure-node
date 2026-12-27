@@ -6,6 +6,7 @@ import {
   LayoutMode,
   LayoutNodeBox,
   MapColorScheme,
+  MapFontId,
   MapShadowLevel,
   MindMapDocument,
   MindNode,
@@ -40,7 +41,7 @@ import {
   buildOrthogonalConnectionPath,
   appendShapePreviewSvg
 } from "./shapes";
-import { THEMES, getThemeVariant } from "./themes";
+import { MAP_FONTS, THEMES, getThemeVariant, resolveMapFontStack } from "./themes";
 import { HistoryStack } from "./history";
 import {
   AiNodeDraft,
@@ -56,12 +57,14 @@ import { NodeIconModal } from "./iconModal";
 export const VIEW_TYPE_PURE_NODE = "pure-node-view";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+let nextSvgInstanceId = 0;
 
 export class PureNodeView extends TextFileView {
   private plugin: PureNodePlugin;
   private doc: MindMapDocument;
   private history = new HistoryStack(60);
   private bodyThemeObserver: MutationObserver | null = null;
+  private readonly svgInstanceId = ++nextSvgInstanceId;
 
   // Viewport transform
   private panX = 0;
@@ -78,6 +81,8 @@ export class PureNodeView extends TextFileView {
   private showOutline = false;
   private viewPopoverOpen = false;
   private layoutDropdownOpen = false;
+  private themeDropdownOpen = false;
+  private fontDropdownOpen = false;
   private shapeDropdownOpen = false;
   private stickerDropdownOpen = false;
   private mapAdvancedOpen = false;
@@ -140,6 +145,7 @@ export class PureNodeView extends TextFileView {
         hoverCandidateId: string | null;
         hoverHoldTimer: number | null;
         isTouch: boolean;
+        lockedRootY: Map<string, number>;
       }
     | {
         mode: "add-child";
@@ -168,9 +174,12 @@ export class PureNodeView extends TextFileView {
         nodeId: string;
         startClientX: number;
         startClientY: number;
-        startW: number;
-        startH: number;
-        keepSquare: boolean;
+        targets: Array<{
+          id: string;
+          startW: number;
+          startH: number;
+          keepSquare: boolean;
+        }>;
         moved: boolean;
       }
     | null = null;
@@ -185,6 +194,8 @@ export class PureNodeView extends TextFileView {
   private tooltipHideTimer: number | null = null;
   private activeMenu: Menu | null = null;
   private lastMenuOpenTime = 0;
+  private displayPopoverEl: HTMLDivElement | null = null;
+  private displayPopoverCleanup: (() => void) | null = null;
   private activeTouchPointers = new Map<number, { x: number; y: number }>();
   private pinchState: {
     startDist: number;
@@ -241,7 +252,7 @@ export class PureNodeView extends TextFileView {
   }
 
   public setViewData(data: string, clear: boolean): void {
-    if (this.isSavingInternally) return;
+    if (this.isSavingInternally && !clear) return;
     this.isDirty = false;
     if (clear) {
       this.history.clear();
@@ -436,6 +447,7 @@ export class PureNodeView extends TextFileView {
   }
 
   public async onClose(): Promise<void> {
+    this.closeDisplayPopover();
     this.hideTooltip();
     if (this.bodyThemeObserver) {
       this.bodyThemeObserver.disconnect();
@@ -727,6 +739,9 @@ export class PureNodeView extends TextFileView {
   }
 
   private isDarkMode(): boolean {
+    if (this.doc?.backgroundColor && this.parseHexRgb(this.doc.backgroundColor)) {
+      return this.getAutoContrastTextColor(this.doc.backgroundColor) === "#ffffff";
+    }
     if (this.doc?.colorScheme === "dark") return true;
     if (this.doc?.colorScheme === "light") return false;
     return document.body.classList.contains("theme-dark");
@@ -1050,6 +1065,12 @@ export class PureNodeView extends TextFileView {
     const theme = getThemeVariant(this.doc.theme, this.isDarkMode());
     this.stageEl.style.backgroundColor = this.doc.backgroundColor || theme.canvasBg;
     this.stageEl.style.setProperty("--pn-dot-color", theme.canvasDot);
+    const mapFontStack = resolveMapFontStack(this.doc.fontFamily);
+    if (mapFontStack) {
+      this.stageEl.setCssProps({ "--pn-map-font": mapFontStack });
+    } else {
+      this.stageEl.style.removeProperty("--pn-map-font");
+    }
     this.stageEl.toggleClass("pn-no-dots", !this.plugin.settings.showBackgroundDots);
     this.stageEl.toggleClass("pn-hide-counts", this.plugin.settings.showBranchCounts === false);
     this.stageEl.toggleClass("is-select-mode", this.selectMode);
@@ -1117,71 +1138,36 @@ export class PureNodeView extends TextFileView {
   private renderFloatingActions(): void {
     this.floatingActionsEl.empty();
 
-    const addBtn = this.floatingActionsEl.createEl("button", {
-      cls: `pn-header-icon-btn ${this.connectSourceId ? "is-active" : ""}`
-    });
-    this.attachTooltip(addBtn, "Add node or connection");
-    setIcon(addBtn, "plus-circle");
-    addBtn.onclick = (e) => {
-      e.stopPropagation();
-      this.openAddMenu(addBtn);
-    };
-
-    const fitBtn = this.floatingActionsEl.createEl("button", {
-      cls: "pn-header-icon-btn"
-    });
-    this.attachTooltip(fitBtn, { title: "Zoom to fit", subtitle: "0" });
-    setIcon(fitBtn, "maximize-2");
-    fitBtn.onclick = (e) => {
-      e.stopPropagation();
-      this.zoomToFit();
-    };
-
-    const selectBtn = this.floatingActionsEl.createEl("button", {
-      cls: `pn-header-icon-btn ${this.selectMode ? "is-active" : ""}`
-    });
-    this.attachTooltip(selectBtn, { title: "Box select", subtitle: "or Shift + Drag" });
-    setIcon(selectBtn, "box-select");
-    selectBtn.onclick = (e) => {
-      e.stopPropagation();
-      this.selectMode = !this.selectMode;
-      this.stageEl.toggleClass("is-select-mode", this.selectMode);
-      this.renderFloatingActions();
-    };
+    if (this.selectMode) {
+      const exitSelectBtn = this.floatingActionsEl.createEl("button", {
+        cls: "pn-floating-mode-pill",
+        attr: { type: "button" }
+      });
+      this.attachTooltip(exitSelectBtn, "Exit box select mode");
+      const ico = exitSelectBtn.createSpan({ cls: "pn-floating-pill-ico" });
+      setIcon(ico, "box-select");
+      exitSelectBtn.createSpan({ text: "Done" });
+      exitSelectBtn.onclick = (e) => {
+        e.stopPropagation();
+        this.selectMode = false;
+        this.stageEl.removeClass("is-select-mode");
+        this.renderFloatingActions();
+        if (this.viewPopoverOpen) this.renderViewPopover();
+      };
+    }
 
     const viewBtn = this.floatingActionsEl.createEl("button", {
-      cls: `pn-header-icon-btn pn-view-toggle-btn ${this.viewPopoverOpen ? "is-active" : ""}`
+      cls: `pn-header-icon-btn pn-view-toggle-btn ${this.viewPopoverOpen ? "is-active" : ""}`,
+      attr: { type: "button", "aria-label": "Map & node menu" }
     });
-    this.attachTooltip(viewBtn, "View & map options");
-    setIcon(viewBtn, "sliders-horizontal");
+    this.attachTooltip(viewBtn, "Map & node menu");
+    setIcon(viewBtn, "menu");
     viewBtn.onclick = (e) => {
       e.stopPropagation();
       this.viewPopoverOpen = !this.viewPopoverOpen;
       this.renderViewPopover();
       this.renderFloatingActions();
     };
-
-    if (isDesktopAiAvailable()) {
-      const aiBtn = this.floatingActionsEl.createEl("button", {
-        cls: `pn-header-icon-btn ${this.aiBarOpen || Boolean(this.aiRunning) ? "is-active" : ""}`
-      });
-      this.attachTooltip(aiBtn, "Pure Node AI");
-      setIcon(aiBtn, "sparkles");
-      aiBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (this.aiRunning) return;
-        const currentlyVisible =
-          this.aiBarOpen || (this.isMapBlankForKickstart() && !this.aiBarDismissed);
-        if (currentlyVisible) {
-          this.aiBarOpen = false;
-          this.aiBarDismissed = true;
-          this.renderAiBar();
-          this.renderFloatingActions();
-        } else {
-          this.openAiBar(true);
-        }
-      };
-    }
   }
 
   private openAddMenu(anchorEl: HTMLElement): void {
@@ -1386,6 +1372,10 @@ export class PureNodeView extends TextFileView {
     layoutBtn.onclick = (e) => {
       e.stopPropagation();
       this.layoutDropdownOpen = !this.layoutDropdownOpen;
+      if (this.layoutDropdownOpen) {
+        this.themeDropdownOpen = false;
+        this.fontDropdownOpen = false;
+      }
       this.renderViewPopover();
     };
 
@@ -1520,19 +1510,116 @@ export class PureNodeView extends TextFileView {
         });
       };
     }
-    const themeSelectWrap = themeCtrls.createDiv({ cls: "pn-select-wrap" });
-    const themeSelect = themeSelectWrap.createEl("select", { cls: "pn-pop-select" });
-    for (const t of Object.values(THEMES)) {
-      const opt = themeSelect.createEl("option", { value: t.id, text: t.name });
-      if (this.doc.theme === t.id) opt.selected = true;
+    const curThemeDef = THEMES[this.doc.theme] ?? THEMES.classic;
+    const curThemeVariant = this.isDarkMode() ? curThemeDef.dark : curThemeDef.light;
+    const themeTrigger = themeCtrls.createEl("button", {
+      cls: `pn-layout-dropdown-btn ${this.themeDropdownOpen ? "is-open" : ""}`,
+      attr: {
+        type: "button",
+        "aria-expanded": this.themeDropdownOpen ? "true" : "false",
+        title: "Choose map color theme"
+      }
+    });
+    const themeBtnMain = themeTrigger.createSpan({ cls: "pn-layout-btn-main" });
+    const themeDots = themeBtnMain.createSpan({ cls: "pn-theme-dots" });
+    for (const c of curThemeVariant.branchPalette.slice(0, 3)) {
+      const d = themeDots.createSpan({ cls: "pn-theme-dot" });
+      d.setCssStyles({ backgroundColor: c });
     }
-    const themeChev = themeSelectWrap.createSpan({ cls: "pn-select-chev" });
+    themeBtnMain.createSpan({ cls: "pn-layout-btn-lbl", text: curThemeDef.name });
+    const themeChev = themeTrigger.createSpan({ cls: "pn-layout-btn-chev" });
     setIcon(themeChev, "chevron-down");
-    themeSelect.onchange = () => {
-      this.commitChange(() => {
-        this.doc.theme = themeSelect.value as ThemeId;
-      });
+    themeTrigger.onclick = (e) => {
+      e.stopPropagation();
+      this.themeDropdownOpen = !this.themeDropdownOpen;
+      if (this.themeDropdownOpen) {
+        this.layoutDropdownOpen = false;
+        this.fontDropdownOpen = false;
+      }
+      this.renderViewPopover();
     };
+
+    if (this.themeDropdownOpen) {
+      const themePanel = this.viewPopoverEl.createDiv({
+        cls: "pn-layout-picker-panel pn-choice-list"
+      });
+      for (const t of Object.values(THEMES)) {
+        const tv = this.isDarkMode() ? t.dark : t.light;
+        const item = themePanel.createEl("button", {
+          cls: `pn-choice-item ${this.doc.theme === t.id ? "is-active" : ""}`,
+          attr: { type: "button" }
+        });
+        const dots = item.createSpan({ cls: "pn-theme-dots" });
+        for (const c of tv.branchPalette.slice(0, 3)) {
+          const d = dots.createSpan({ cls: "pn-theme-dot" });
+          d.setCssStyles({ backgroundColor: c });
+        }
+        item.createSpan({ cls: "pn-choice-lbl", text: t.name });
+        item.onclick = (e) => {
+          e.stopPropagation();
+          this.themeDropdownOpen = false;
+          this.commitChange(() => {
+            this.doc.theme = t.id;
+          });
+        };
+      }
+    }
+
+    // Per-map Font selector (matches Layout & Theme dropdown pills)
+    const activeFontId: MapFontId = this.doc.fontFamily ?? "default";
+    const activeFontDef = MAP_FONTS.find((f) => f.id === activeFontId) ?? MAP_FONTS[0];
+    const fontRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
+    fontRow.createSpan({ cls: "pn-pop-label", text: "Font" });
+    const fontTrigger = fontRow.createEl("button", {
+      cls: `pn-layout-dropdown-btn ${this.fontDropdownOpen ? "is-open" : ""}`,
+      attr: {
+        type: "button",
+        "aria-expanded": this.fontDropdownOpen ? "true" : "false",
+        title: "Choose map font"
+      }
+    });
+    const fontBtnMain = fontTrigger.createSpan({ cls: "pn-layout-btn-main" });
+    const fontGlyph = fontBtnMain.createSpan({ cls: "pn-font-glyph", text: "Aa" });
+    if (activeFontDef.stack) {
+      fontGlyph.setCssStyles({ fontFamily: activeFontDef.stack });
+    }
+    fontBtnMain.createSpan({ cls: "pn-layout-btn-lbl", text: activeFontDef.label });
+    const fontChev = fontTrigger.createSpan({ cls: "pn-layout-btn-chev" });
+    setIcon(fontChev, "chevron-down");
+    fontTrigger.onclick = (e) => {
+      e.stopPropagation();
+      this.fontDropdownOpen = !this.fontDropdownOpen;
+      if (this.fontDropdownOpen) {
+        this.layoutDropdownOpen = false;
+        this.themeDropdownOpen = false;
+      }
+      this.renderViewPopover();
+    };
+
+    if (this.fontDropdownOpen) {
+      const fontPanel = this.viewPopoverEl.createDiv({
+        cls: "pn-layout-picker-panel pn-choice-list"
+      });
+      for (const f of MAP_FONTS) {
+        const item = fontPanel.createEl("button", {
+          cls: `pn-choice-item ${activeFontId === f.id ? "is-active" : ""}`,
+          attr: { type: "button" }
+        });
+        const glyph = item.createSpan({ cls: "pn-font-glyph", text: "Aa" });
+        const lbl = item.createSpan({ cls: "pn-choice-lbl", text: f.label });
+        if (f.stack) {
+          glyph.setCssStyles({ fontFamily: f.stack });
+          lbl.setCssStyles({ fontFamily: f.stack });
+        }
+        item.onclick = (e) => {
+          e.stopPropagation();
+          this.fontDropdownOpen = false;
+          this.commitChange(() => {
+            this.doc.fontFamily = f.id === "default" ? undefined : f.id;
+          });
+        };
+      }
+    }
 
     // Canvas Appearance override (Auto | Light | Dark)
     const schemeRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
@@ -1552,6 +1639,7 @@ export class PureNodeView extends TextFileView {
       b.onclick = () => {
         this.commitChange(() => {
           this.doc.colorScheme = val === "auto" ? undefined : val;
+          this.doc.backgroundColor = undefined;
         });
       };
     }
@@ -1562,49 +1650,54 @@ export class PureNodeView extends TextFileView {
     const footerBar = this.viewPopoverEl.createDiv({ cls: "pn-pop-footer-bar" });
     const actionRow = footerBar.createDiv({ cls: "pn-pop-action-row pn-pop-footer-actions" });
 
-    const allSelected = this.boxes.length > 0 && this.selectedNodeIds.size === this.boxes.length;
-    const selectAllBtn = actionRow.createEl("button", {
-      cls: `pn-pop-action-btn ${allSelected ? "is-active" : ""}`,
-      attr: { type: "button" }
+    const addBtn = actionRow.createEl("button", {
+      cls: `pn-pop-action-btn ${this.connectSourceId ? "is-active" : ""}`,
+      attr: { type: "button", "aria-label": "Add node or connection" }
     });
-    this.attachTooltip(selectAllBtn, { title: "Select all nodes", subtitle: "Cmd+A" });
-    const selIco = selectAllBtn.createSpan({ cls: "pn-pop-act-ico" });
-    setIcon(selIco, "check-square");
-    selectAllBtn.createSpan({ text: allSelected ? "Clear" : "Select" });
-    selectAllBtn.onclick = () => {
-      if (allSelected) {
-        this.selectOnly(null);
-        this.renderAll();
-      } else {
-        this.selectAllNodes();
-      }
+    this.attachTooltip(addBtn, "Add node or connection");
+    const addIco = addBtn.createSpan({ cls: "pn-pop-act-ico" });
+    setIcon(addIco, "plus-circle");
+    addBtn.onclick = (e) => {
+      e.stopPropagation();
+      this.openAddMenu(addBtn);
     };
 
-    const undoBtn = actionRow.createEl("button", {
-      cls: "pn-pop-action-btn",
-      attr: { type: "button" }
+    const selectBtn = actionRow.createEl("button", {
+      cls: `pn-pop-action-btn ${this.selectMode ? "is-active" : ""}`,
+      attr: { type: "button", "aria-label": "Box select" }
     });
-    this.attachTooltip(undoBtn, { title: "Undo", subtitle: "Cmd+Z" });
-    const undoIco = undoBtn.createSpan({ cls: "pn-pop-act-ico" });
-    setIcon(undoIco, "undo-2");
-    undoBtn.createSpan({ text: "Undo" });
-    undoBtn.disabled = !this.history.canUndo();
-    undoBtn.onclick = () => this.undo();
+    this.attachTooltip(selectBtn, { title: "Box select", subtitle: "or Shift + Drag" });
+    const selIco = selectBtn.createSpan({ cls: "pn-pop-act-ico" });
+    setIcon(selIco, "box-select");
+    selectBtn.onclick = () => {
+      this.selectMode = !this.selectMode;
+      this.stageEl.toggleClass("is-select-mode", this.selectMode);
+      if (this.selectMode) {
+        this.viewPopoverOpen = false;
+        this.renderViewPopover();
+      } else {
+        this.renderViewPopover();
+      }
+      this.renderFloatingActions();
+    };
 
-    const redoBtn = actionRow.createEl("button", {
+    const fitBtn = actionRow.createEl("button", {
       cls: "pn-pop-action-btn",
-      attr: { type: "button" }
+      attr: { type: "button", "aria-label": "Zoom to fit" }
     });
-    this.attachTooltip(redoBtn, { title: "Redo", subtitle: "Cmd+Shift+Z" });
-    const redoIco = redoBtn.createSpan({ cls: "pn-pop-act-ico" });
-    setIcon(redoIco, "redo-2");
-    redoBtn.createSpan({ text: "Redo" });
-    redoBtn.disabled = !this.history.canRedo();
-    redoBtn.onclick = () => this.redo();
+    this.attachTooltip(fitBtn, { title: "Zoom to fit", subtitle: "0" });
+    const fitIco = fitBtn.createSpan({ cls: "pn-pop-act-ico" });
+    setIcon(fitIco, "maximize-2");
+    fitBtn.onclick = () => {
+      this.viewPopoverOpen = false;
+      this.renderViewPopover();
+      this.renderFloatingActions();
+      this.zoomToFit();
+    };
 
     const reorgBtn = actionRow.createEl("button", {
       cls: "pn-pop-action-btn",
-      attr: { type: "button" }
+      attr: { type: "button", "aria-label": "Tidy layout" }
     });
     this.attachTooltip(reorgBtn, {
       title: "Tidy layout",
@@ -1612,11 +1705,35 @@ export class PureNodeView extends TextFileView {
     });
     const reorgIco = reorgBtn.createSpan({ cls: "pn-pop-act-ico" });
     setIcon(reorgIco, "layout-grid");
-    reorgBtn.createSpan({ text: "Tidy" });
     reorgBtn.onclick = () => {
       this.viewPopoverOpen = false;
       this.reorganizeAll();
     };
+
+    if (isDesktopAiAvailable()) {
+      const aiBtn = actionRow.createEl("button", {
+        cls: `pn-pop-action-btn ${this.aiBarOpen || Boolean(this.aiRunning) ? "is-active" : ""}`,
+        attr: { type: "button", "aria-label": "Pure Node AI" }
+      });
+      this.attachTooltip(aiBtn, "Pure Node AI");
+      const aiIco = aiBtn.createSpan({ cls: "pn-pop-act-ico" });
+      setIcon(aiIco, "sparkles");
+      aiBtn.onclick = () => {
+        if (this.aiRunning) return;
+        const currentlyVisible =
+          this.aiBarOpen || (this.isMapBlankForKickstart() && !this.aiBarDismissed);
+        this.viewPopoverOpen = false;
+        if (currentlyVisible) {
+          this.aiBarOpen = false;
+          this.aiBarDismissed = true;
+          this.renderAiBar();
+        } else {
+          this.openAiBar(true);
+        }
+        this.renderViewPopover();
+        this.renderFloatingActions();
+      };
+    }
 
     const mapGearBtn = footerBar.createEl("button", {
       cls: `pn-pop-gear-btn ${this.mapAdvancedOpen ? "is-active" : ""}`,
@@ -1669,7 +1786,14 @@ export class PureNodeView extends TextFileView {
       bgDot.onclick = () => customPicker.click();
       customPicker.oninput = () => {
         bgDot.setCssStyles({ backgroundColor: customPicker.value });
+        this.doc.backgroundColor = customPicker.value;
+        const nextDark = this.isDarkMode();
+        const nextTheme = getThemeVariant(this.doc.theme, nextDark);
         this.stageEl.setCssStyles({ backgroundColor: customPicker.value });
+        this.stageEl.setCssProps({ "--pn-dot-color": nextTheme.canvasDot });
+        this.rootEl.toggleClass("is-canvas-dark", nextDark);
+        this.rootEl.toggleClass("is-canvas-light", !nextDark);
+        this.renderCanvas(nextTheme);
       };
       customPicker.onchange = () => {
         this.commitChange(() => {
@@ -1729,23 +1853,28 @@ export class PureNodeView extends TextFileView {
 
       drawer.createDiv({ cls: "pn-pop-divider" });
 
-      const addToggleRow = (
+      const displayGrid = drawer.createDiv({ cls: "pn-toggle-grid" });
+      const addDisplayPill = (
+        iconName: string,
         label: string,
         title: string,
         checked: boolean,
         onToggle: () => void
       ) => {
-        const row = drawer.createDiv({ cls: "pn-pop-row" });
-        row.createSpan({ cls: "pn-pop-label", text: label, attr: { title } });
-        const sw = row.createEl("button", {
-          cls: `pn-pop-switch ${checked ? "is-on" : ""}`,
-          attr: { type: "button", role: "switch", "aria-checked": String(checked), title }
+        const btn = displayGrid.createEl("button", {
+          cls: `pn-toggle-pill ${checked ? "is-active" : ""}`,
+          attr: { type: "button", "aria-pressed": String(checked) }
         });
-        sw.onclick = onToggle;
+        this.attachTooltip(btn, title);
+        const ico = btn.createSpan({ cls: "pn-toggle-pill-ico" });
+        setIcon(ico, iconName);
+        btn.createSpan({ text: label });
+        btn.onclick = onToggle;
       };
 
-      addToggleRow(
-        "Background Dots",
+      addDisplayPill(
+        "grip",
+        "Dots",
         "Show subtle canvas dot grid",
         this.plugin.settings.showBackgroundDots,
         () => {
@@ -1758,8 +1887,9 @@ export class PureNodeView extends TextFileView {
         }
       );
 
-      addToggleRow(
-        "Branch Counts",
+      addDisplayPill(
+        "hash",
+        "Counts",
         "Show hidden child count badges on collapsed nodes",
         this.plugin.settings.showBranchCounts !== false,
         () => {
@@ -1771,8 +1901,9 @@ export class PureNodeView extends TextFileView {
         }
       );
 
-      addToggleRow(
-        "Outline Lines",
+      addDisplayPill(
+        "align-left",
+        "Guides",
         "Show vertical indentation lines in the Outline sidebar",
         Boolean(this.plugin.settings.showOutlineGuides),
         () => {
@@ -1785,8 +1916,9 @@ export class PureNodeView extends TextFileView {
         }
       );
 
-      addToggleRow(
-        "Hide Completed Tasks",
+      addDisplayPill(
+        "check-circle-2",
+        "Hide Done",
         "Hide checked tasks and branches where all tasks are complete",
         Boolean(this.plugin.settings.hideCompletedTasks),
         () => {
@@ -1845,6 +1977,43 @@ export class PureNodeView extends TextFileView {
           this.renderViewPopover();
         };
       }
+
+      drawer.createDiv({ cls: "pn-pop-divider" });
+
+      const allSelected = this.boxes.length > 0 && this.selectedNodeIds.size === this.boxes.length;
+      const advActRow = drawer.createDiv({ cls: "pn-pop-row" });
+      advActRow.createSpan({ cls: "pn-pop-label", text: "Actions" });
+      const advActSeg = advActRow.createDiv({ cls: "pn-depth-seg" });
+
+      const selAllBtn = advActSeg.createEl("button", {
+        cls: `pn-depth-btn ${allSelected ? "is-active" : ""}`,
+        text: allSelected ? "Clear" : "Select All",
+        attr: { type: "button", title: "Select all nodes (Cmd+A)" }
+      });
+      selAllBtn.onclick = () => {
+        if (allSelected) {
+          this.selectOnly(null);
+          this.renderAll();
+        } else {
+          this.selectAllNodes();
+        }
+      };
+
+      const undoAdvBtn = advActSeg.createEl("button", {
+        cls: "pn-depth-btn",
+        text: "Undo",
+        attr: { type: "button", title: "Undo (Cmd+Z)" }
+      });
+      undoAdvBtn.disabled = !this.history.canUndo();
+      undoAdvBtn.onclick = () => this.undo();
+
+      const redoAdvBtn = advActSeg.createEl("button", {
+        cls: "pn-depth-btn",
+        text: "Redo",
+        attr: { type: "button", title: "Redo (Cmd+Shift+Z)" }
+      });
+      redoAdvBtn.disabled = !this.history.canRedo();
+      redoAdvBtn.onclick = () => this.redo();
     }
   }
 
@@ -2022,6 +2191,42 @@ export class PureNodeView extends TextFileView {
     };
 
     ensureArrowMarker(theme.connectionColor, "pn-arrow");
+
+    // Native SVG drop-shadow filter so Soft / Raised shadows render reliably
+    // on both iPadOS WebKit (WKWebView) and Desktop Electron (Chromium).
+    const shadowLevel: MapShadowLevel =
+      this.doc.shadowLevel ?? (this.doc.flatStyle ? "off" : "soft");
+    const isLargeMap = this.boxes.length > 80;
+    const isCanvasDark = this.isDarkMode();
+    let shadowFilterId: string | null = null;
+    if (shadowLevel !== "off" && !isLargeMap) {
+      shadowFilterId = `pn-node-shadow-${this.svgInstanceId}`;
+      const filterEl = document.createElementNS(SVG_NS, "filter");
+      filterEl.setAttribute("id", shadowFilterId);
+      filterEl.setAttribute("x", "-50%");
+      filterEl.setAttribute("y", "-50%");
+      filterEl.setAttribute("width", "200%");
+      filterEl.setAttribute("height", "200%");
+      filterEl.setAttribute("color-interpolation-filters", "sRGB");
+
+      const feShadow = document.createElementNS(SVG_NS, "feDropShadow");
+      if (shadowLevel === "raised") {
+        feShadow.setAttribute("dx", "0");
+        feShadow.setAttribute("dy", isCanvasDark ? "8" : "7");
+        feShadow.setAttribute("stdDeviation", isCanvasDark ? "9.5" : "8");
+        feShadow.setAttribute("flood-color", isCanvasDark ? "#000000" : "#0f172a");
+        feShadow.setAttribute("flood-opacity", isCanvasDark ? "0.58" : "0.22");
+      } else {
+        feShadow.setAttribute("dx", "0");
+        feShadow.setAttribute("dy", isCanvasDark ? "4" : "3");
+        feShadow.setAttribute("stdDeviation", isCanvasDark ? "5" : "4");
+        feShadow.setAttribute("flood-color", isCanvasDark ? "#000000" : "#0f172a");
+        feShadow.setAttribute("flood-opacity", isCanvasDark ? "0.42" : "0.14");
+      }
+      filterEl.appendChild(feShadow);
+      defs.appendChild(filterEl);
+    }
+
     this.svgEl.appendChild(defs);
 
     const branchesGroup = document.createElementNS(SVG_NS, "g");
@@ -2464,6 +2669,9 @@ export class PureNodeView extends TextFileView {
         box.node.style.borderColor || (isRoot ? theme.rootBorder : box.color);
       const hideBorder = Boolean(box.node.style.hideBorder) && shape !== "line";
       const stroke = hideBorder && !isSelected ? "none" : baseStroke;
+      const canvasBg = this.doc.backgroundColor || theme.canvasBg;
+      const surfaceColor = shape === "line" ? canvasBg : fill;
+      const isDarkSurface = this.getAutoContrastTextColor(surfaceColor) === "#ffffff";
       const autoTextColor =
         shape !== "line" && fillMode === "solid"
           ? this.getAutoContrastTextColor(fill)
@@ -2550,16 +2758,16 @@ export class PureNodeView extends TextFileView {
               : shapeStrokeWidth
       );
       shapePath.setAttribute("class", `pn-node-shape ${isSelected ? "is-selected" : ""}`);
+      if (shadowFilterId && shape !== "line") {
+        shapePath.setAttribute("filter", `url(#${shadowFilterId})`);
+      }
       g.appendChild(shapePath);
       shapesGroup.appendChild(g);
 
       // HTML Node Overlay
       const isFilledNode =
         shape !== "line" && fillMode === "solid" && !this.isNearWhiteHex(fill);
-      const isDarkFill =
-        shape !== "line" &&
-        fillMode === "solid" &&
-        this.getAutoContrastTextColor(fill) === "#ffffff";
+      const isDarkFill = isDarkSurface;
       const nodeEl = this.htmlLayerEl.createDiv({
         cls: `pn-node ${isRoot ? "is-root" : ""} ${isSelected ? "is-selected" : ""} ${
           isDimmed ? "is-dimmed" : ""
@@ -2684,9 +2892,13 @@ export class PureNodeView extends TextFileView {
           cbBtn.onpointerdown = (e) => e.stopPropagation();
           cbBtn.onclick = (e) => {
             e.stopPropagation();
+            const nextChecked = !box.node.taskChecked;
             this.commitChange(() => {
-              box.node.taskChecked = !box.node.taskChecked;
+              box.node.taskChecked = nextChecked;
             });
+            this.notifyPureTasksCompletions([
+              { title: box.node.text, completed: nextChecked }
+            ]);
           };
         }
       };
@@ -2763,11 +2975,21 @@ export class PureNodeView extends TextFileView {
             const onUp = () => {
               window.removeEventListener("pointermove", onMove);
               window.removeEventListener("pointerup", onUp);
-              if (latestSize !== startSize && box.node.style.sticker) {
+              const sizeDelta = latestSize - startSize;
+              if (sizeDelta !== 0 && box.node.style.sticker) {
+                const targetIds =
+                  this.selectedNodeIds.size > 1 && this.selectedNodeIds.has(box.node.id)
+                    ? Array.from(this.selectedNodeIds)
+                    : [box.node.id];
                 this.commitChange(() => {
-                  const targetSticker = box.node.style.sticker;
-                  if (targetSticker) {
-                    targetSticker.size = latestSize;
+                  for (const id of targetIds) {
+                    const found = this.findNodeAndParent(id);
+                    const targetSticker = found?.node.style.sticker;
+                    if (targetSticker) {
+                      const base =
+                        targetSticker.size ?? (targetSticker.type === "emoji" ? 28 : 24);
+                      targetSticker.size = Math.max(16, Math.min(76, Math.round(base + sizeDelta)));
+                    }
                   }
                 });
               }
@@ -3080,7 +3302,7 @@ export class PureNodeView extends TextFileView {
           cls: "pn-resize-handle"
         });
         this.attachTooltip(resizeHandle, {
-          title: "Resize node",
+          title: this.selectedNodeIds.size > 1 ? "Resize selected nodes" : "Resize node",
           subtitle: "Double-click to reset"
         });
         resizeHandle.onpointerdown = (e) => {
@@ -3093,23 +3315,48 @@ export class PureNodeView extends TextFileView {
               this.finishEditing(this.editingNodeId, activeInput.value, true);
             }
           }
+          const targetIds =
+            this.selectedNodeIds.size > 1 && this.selectedNodeIds.has(box.node.id)
+              ? Array.from(this.selectedNodeIds)
+              : [box.node.id];
+          const targets = targetIds
+            .map((id) => {
+              const b = this.boxMap.get(id);
+              if (!b) return null;
+              const targetShape = this.resolveShape(b);
+              return {
+                id,
+                startW: b.width,
+                startH: b.height,
+                keepSquare: targetShape === "circle" || targetShape === "star"
+              };
+            })
+            .filter((t): t is NonNullable<typeof t> => t !== null);
+
           this.dragState = {
             mode: "resize",
             nodeId: box.node.id,
             startClientX: e.clientX,
             startClientY: e.clientY,
-            startW: box.width,
-            startH: box.height,
-            keepSquare: shape === "circle" || shape === "star",
+            targets,
             moved: false
           };
           this.stageEl.setPointerCapture(e.pointerId);
         };
         resizeHandle.ondblclick = (e) => {
           e.stopPropagation();
+          const resetIds =
+            this.selectedNodeIds.size > 1 && this.selectedNodeIds.has(box.node.id)
+              ? Array.from(this.selectedNodeIds)
+              : [box.node.id];
           this.commitChange(() => {
-            box.node.style.customWidth = undefined;
-            box.node.style.customHeight = undefined;
+            for (const id of resetIds) {
+              const found = this.findNodeAndParent(id);
+              if (found) {
+                found.node.style.customWidth = undefined;
+                found.node.style.customHeight = undefined;
+              }
+            }
           });
         };
       }
@@ -3144,18 +3391,51 @@ export class PureNodeView extends TextFileView {
     return { total, done };
   }
 
+  private notifyPureTasksCompletions(
+    changes: Array<{ title: string; completed: boolean }>
+  ): void {
+    if (!this.file || changes.length === 0) return;
+    const pluginsApi = (
+      this.app as unknown as {
+        plugins?: {
+          getPlugin?: (id: string) => unknown;
+        };
+      }
+    ).plugins;
+    const ptPlugin = pluginsApi?.getPlugin?.("pure-tasks") as
+      | {
+          recordExternalTaskCompletions?: (
+            file: TFile,
+            changes: Array<{ title: string; completed: boolean }>
+          ) => Promise<void>;
+        }
+      | undefined;
+    if (ptPlugin?.recordExternalTaskCompletions) {
+      void ptPlugin.recordExternalTaskCompletions(this.file, changes);
+    }
+  }
+
   private toggleAllDescendantTasks(node: MindNode): void {
     const { total, done } = this.getDescendantTaskStats(node);
     const nextVal = done < total;
+    const changes: Array<{ title: string; completed: boolean }> = [];
+    if (node.isTask && Boolean(node.taskChecked) !== nextVal) {
+      node.taskChecked = nextVal;
+      changes.push({ title: node.text, completed: nextVal });
+    }
     const walk = (n: MindNode) => {
       for (const child of n.children) {
-        if (child.isTask) {
+        if (child.isTask && Boolean(child.taskChecked) !== nextVal) {
           child.taskChecked = nextVal;
+          changes.push({ title: child.text, completed: nextVal });
         }
         walk(child);
       }
     };
     walk(node);
+    if (changes.length > 0) {
+      this.notifyPureTasksCompletions(changes);
+    }
   }
 
   private appendTaskCheckSvg(
@@ -3553,9 +3833,11 @@ export class PureNodeView extends TextFileView {
         this.appendTaskCheckSvg(cbBtn, outlineRingColor, Boolean(node.taskChecked), outlineCheckFg);
         cbBtn.onclick = (e) => {
           e.stopPropagation();
+          const nextChecked = !node.taskChecked;
           this.commitChange(() => {
-            node.taskChecked = !node.taskChecked;
+            node.taskChecked = nextChecked;
           });
+          this.notifyPureTasksCompletions([{ title: node.text, completed: nextChecked }]);
         };
       }
 
@@ -3921,7 +4203,8 @@ export class PureNodeView extends TextFileView {
                   value: res.value,
                   color: res.type === "lucide" ? res.color : undefined,
                   size: targetStyle.sticker?.size ?? (res.type === "emoji" ? 28 : 24),
-                  position: targetStyle.sticker?.position ?? "above"
+                  position: targetStyle.sticker?.position ?? "above",
+                  hideText: targetStyle.sticker?.hideText || undefined
                 };
               }
             }
@@ -4177,6 +4460,29 @@ export class PureNodeView extends TextFileView {
       };
     }
 
+    if (isMulti) {
+      const matchSizeRow = body.createDiv({ cls: "pn-pop-row" });
+      matchSizeRow.createSpan({
+        cls: "pn-pop-label",
+        text: "Match Size",
+        attr: { title: "Match dimensions of selected nodes only (children unchanged)" }
+      });
+      const matchSizeSeg = matchSizeRow.createDiv({ cls: "pn-depth-seg" });
+      for (const [mode, label, tip] of [
+        ["largest", "Largest", "Match largest selected node"],
+        ["smallest", "Smallest", "Match smallest selected node"],
+        ["width", "Width", "Match widest selected node"],
+        ["reset", "Reset", "Reset selected nodes to auto size"]
+      ] as Array<["largest" | "smallest" | "width" | "reset", string, string]>) {
+        const b = matchSizeSeg.createEl("button", {
+          cls: "pn-depth-btn",
+          text: label,
+          attr: { type: "button", title: tip }
+        });
+        b.onclick = () => this.matchSelectedNodeSizes(targets, mode);
+      }
+    }
+
     // 3. Branch Color & Fill
     addColorRow(
       body,
@@ -4268,37 +4574,42 @@ export class PureNodeView extends TextFileView {
       });
     };
 
-    // 4. Task Checkbox toggle
-    const allTasks = targets.every((n) => n.isTask);
-    const taskRow = body.createDiv({ cls: "pn-pop-row" });
-    taskRow.createSpan({
-      cls: "pn-pop-label",
-      text: "Task Checkbox",
-      attr: { title: "Convert node to a checkable Markdown task" }
-    });
-    const taskSw = taskRow.createEl("button", {
-      cls: `pn-pop-switch ${allTasks ? "is-on" : ""}`,
-      attr: {
-        type: "button",
-        role: "switch",
-        "aria-checked": String(allTasks),
-        title: "Convert node to a checkable Markdown task"
-      }
-    });
-    taskSw.onclick = () => {
-      this.commitChange(() => {
-        const nextVal = !allTasks;
-        for (const n of targets) {
-          n.isTask = nextVal || undefined;
-          if (nextVal) {
-            n.origin = "list";
-            n.headingLevel = undefined;
-          } else {
-            n.taskChecked = undefined;
-          }
+    // 4. Task Checkbox toggle (non-root nodes only; roots are Markdown H1 headings)
+    const taskableTargets = targets.filter((n) =>
+      Boolean(this.findNodeAndParent(n.id)?.parent)
+    );
+    if (taskableTargets.length > 0) {
+      const allTasks = taskableTargets.every((n) => n.isTask);
+      const taskRow = body.createDiv({ cls: "pn-pop-row" });
+      taskRow.createSpan({
+        cls: "pn-pop-label",
+        text: "Task Checkbox",
+        attr: { title: "Convert node to a checkable Markdown task" }
+      });
+      const taskSw = taskRow.createEl("button", {
+        cls: `pn-pop-switch ${allTasks ? "is-on" : ""}`,
+        attr: {
+          type: "button",
+          role: "switch",
+          "aria-checked": String(allTasks),
+          title: "Convert node to a checkable Markdown task"
         }
       });
-    };
+      taskSw.onclick = () => {
+        this.commitChange(() => {
+          const nextVal = !allTasks;
+          for (const n of taskableTargets) {
+            n.isTask = nextVal || undefined;
+            if (nextVal) {
+              n.origin = "list";
+              n.headingLevel = undefined;
+            } else {
+              n.taskChecked = undefined;
+            }
+          }
+        });
+      };
+    }
 
     // 5. Node Note (single node)
     const foundSingle = !isMulti ? this.findNodeAndParent(primaryNode.id) : null;
@@ -5430,6 +5741,15 @@ export class PureNodeView extends TextFileView {
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
+    const draggedIds = new Set(dragNodes.map((d) => d.id));
+    const lockedRootY = new Map<string, number>();
+    for (const r of this.doc.roots) {
+      if (!draggedIds.has(r.id)) {
+        const rb = this.boxMap.get(r.id);
+        if (rb) lockedRootY.set(r.id, rb.y);
+      }
+    }
+
     this.dragState = {
       mode: "node",
       nodeId: box.node.id,
@@ -5441,7 +5761,8 @@ export class PureNodeView extends TextFileView {
       dropTargetId: null,
       hoverCandidateId: null,
       hoverHoldTimer: null,
-      isTouch
+      isTouch,
+      lockedRootY
     };
     this.clearLongPress();
     if (e.pointerType === "touch") {
@@ -5492,7 +5813,8 @@ export class PureNodeView extends TextFileView {
       theme,
       this.expandedOverrideIds,
       Boolean(this.plugin.settings.hideCompletedTasks),
-      this.plugin.settings.showBranchCounts !== false
+      this.plugin.settings.showBranchCounts !== false,
+      this.dragState.lockedRootY
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -5680,6 +6002,101 @@ export class PureNodeView extends TextFileView {
     this.renderAll();
   }
 
+  private matchSelectedNodeSizes(
+    targets: MindNode[],
+    mode: "reference" | "largest" | "smallest" | "width" | "height" | "reset",
+    referenceBox?: LayoutNodeBox
+  ): void {
+    if (targets.length === 0) return;
+    if (mode === "reset") {
+      this.commitChange(() => {
+        for (const n of targets) {
+          const targetStyle = n.style;
+          targetStyle.customWidth = undefined;
+          targetStyle.customHeight = undefined;
+        }
+      });
+      return;
+    }
+
+    const boxes = targets
+      .map((n) => this.boxMap.get(n.id))
+      .filter((b): b is LayoutNodeBox => Boolean(b));
+    if (boxes.length === 0) return;
+
+    const allIconOnly = targets.every((n) => Boolean(n.style.sticker?.hideText));
+    const stickerSizes = targets
+      .map((n) =>
+        n.style.sticker
+          ? n.style.sticker.size ?? (n.style.sticker.type === "emoji" ? 28 : 24)
+          : null
+      )
+      .filter((s): s is number => s !== null);
+
+    let targetW: number | null = null;
+    let targetH: number | null = null;
+    let targetStickerSize: number | null = null;
+
+    if (mode === "reference" && referenceBox) {
+      targetW = Math.round(referenceBox.width);
+      targetH = Math.round(referenceBox.height);
+      if (referenceBox.node.style.sticker?.hideText) {
+        const refSticker = referenceBox.node.style.sticker;
+        targetStickerSize = refSticker.size ?? (refSticker.type === "emoji" ? 28 : 24);
+      }
+    } else if (mode === "largest") {
+      targetW = Math.round(Math.max(...boxes.map((b) => b.width)));
+      targetH = Math.round(Math.max(...boxes.map((b) => b.height)));
+      if (allIconOnly && stickerSizes.length > 0) {
+        targetStickerSize = Math.max(...stickerSizes);
+      }
+    } else if (mode === "smallest") {
+      targetW = Math.round(Math.min(...boxes.map((b) => b.width)));
+      targetH = Math.round(Math.min(...boxes.map((b) => b.height)));
+      if (allIconOnly && stickerSizes.length > 0) {
+        targetStickerSize = Math.min(...stickerSizes);
+      }
+    } else if (mode === "width") {
+      targetW = Math.round(Math.max(...boxes.map((b) => b.width)));
+    } else if (mode === "height") {
+      targetH = Math.round(Math.max(...boxes.map((b) => b.height)));
+    }
+
+    this.commitChange(() => {
+      for (const n of targets) {
+        const b = this.boxMap.get(n.id);
+        const targetStyle = n.style;
+        const resolvedShape = b ? this.resolveShape(b) : targetStyle.shape ?? "rounded";
+        const isSquareShape = resolvedShape === "circle" || resolvedShape === "star";
+
+        if (targetW !== null && targetH !== null) {
+          if (isSquareShape) {
+            const d = mode === "smallest" ? Math.min(targetW, targetH) : Math.max(targetW, targetH);
+            targetStyle.customWidth = d;
+            targetStyle.customHeight = d;
+          } else {
+            targetStyle.customWidth = targetW;
+            targetStyle.customHeight = targetH;
+          }
+        } else if (targetW !== null) {
+          targetStyle.customWidth = targetW;
+          if (isSquareShape) {
+            targetStyle.customHeight = targetW;
+          }
+        } else if (targetH !== null) {
+          targetStyle.customHeight = targetH;
+          if (isSquareShape) {
+            targetStyle.customWidth = targetH;
+          }
+        }
+
+        if (targetStickerSize !== null && targetStyle.sticker?.hideText) {
+          targetStyle.sticker.size = targetStickerSize;
+        }
+      }
+    });
+  }
+
   private handleResizePointerMove(e: PointerEvent): void {
     if (!this.dragState || this.dragState.mode !== "resize") return;
     const dxWorld = (e.clientX - this.dragState.startClientX) / this.zoom;
@@ -5687,19 +6104,21 @@ export class PureNodeView extends TextFileView {
     if (!this.dragState.moved && Math.hypot(dxWorld, dyWorld) < 3) return;
     this.dragState.moved = true;
 
-    const found = this.findNodeAndParent(this.dragState.nodeId);
-    if (!found) return;
+    for (const target of this.dragState.targets) {
+      const found = this.findNodeAndParent(target.id);
+      if (!found) continue;
 
-    let nextW = Math.round(Math.max(56, this.dragState.startW + dxWorld * 2));
-    let nextH = Math.round(Math.max(30, this.dragState.startH + dyWorld * 2));
-    if (this.dragState.keepSquare) {
-      const d = Math.max(56, Math.round(this.dragState.startW + Math.max(dxWorld, dyWorld) * 2));
-      nextW = d;
-      nextH = d;
+      let nextW = Math.round(Math.max(56, target.startW + dxWorld * 2));
+      let nextH = Math.round(Math.max(30, target.startH + dyWorld * 2));
+      if (target.keepSquare) {
+        const d = Math.max(56, Math.round(target.startW + Math.max(dxWorld, dyWorld) * 2));
+        nextW = d;
+        nextH = d;
+      }
+
+      found.node.style.customWidth = nextW;
+      found.node.style.customHeight = nextH;
     }
-
-    found.node.style.customWidth = nextW;
-    found.node.style.customHeight = nextH;
 
     const theme = getThemeVariant(this.doc.theme, this.isDarkMode());
     const layoutRes = computeLayout(
@@ -5885,6 +6304,185 @@ export class PureNodeView extends TextFileView {
         populate(sub);
       }
     });
+  }
+
+  private closeDisplayPopover(): void {
+    this.displayPopoverCleanup?.();
+    this.displayPopoverCleanup = null;
+    if (this.displayPopoverEl) {
+      this.displayPopoverEl.remove();
+      this.displayPopoverEl = null;
+    }
+  }
+
+  private openDisplayChecklistPopover(
+    pos: { clientX: number; clientY: number },
+    targets: MindNode[],
+    box: LayoutNodeBox
+  ): void {
+    this.closeDisplayPopover();
+    const isMulti = targets.length > 1;
+    const pop = this.stageEl.createDiv({ cls: "pn-display-popover" });
+    this.displayPopoverEl = pop;
+    pop.onpointerdown = (e) => e.stopPropagation();
+    pop.onclick = (e) => e.stopPropagation();
+
+    const renderItems = () => {
+      pop.empty();
+      const head = pop.createDiv({ cls: "pn-display-pop-head" });
+      head.createSpan({ text: "Display" });
+      const doneBtn = head.createEl("button", {
+        cls: "pn-link-btn",
+        text: "Done",
+        attr: { type: "button" }
+      });
+      doneBtn.onclick = () => this.closeDisplayPopover();
+
+      const addCheckRow = (label: string, checked: boolean, onClick: () => void) => {
+        const btn = pop.createEl("button", {
+          cls: `pn-display-pop-item ${checked ? "is-active" : ""}`,
+          attr: { type: "button", "aria-pressed": String(checked) }
+        });
+        btn.createSpan({ text: label });
+        const chk = btn.createSpan({ cls: "pn-display-pop-check" });
+        setIcon(chk, "check");
+        btn.onclick = () => {
+          onClick();
+          renderItems();
+        };
+      };
+
+      const stickerTargets = targets.filter((n) => Boolean(n.style.sticker?.value));
+      const indicatorTargets = targets.filter(
+        (n) => this.getDescendantTaskStats(n).total > 0 || Boolean(n.isTask)
+      );
+      const hasCompletedInSelection = targets.some(
+        (n) => (n.isTask && n.taskChecked) || this.getDescendantTaskStats(n).done > 0
+      );
+      const countTargets = targets.filter((n) => n.children.length > 0);
+      const hasDisplayToggles =
+        stickerTargets.length > 0 ||
+        indicatorTargets.length > 0 ||
+        hasCompletedInSelection ||
+        countTargets.length > 0;
+
+      if (stickerTargets.length > 0) {
+        const textVisible = !stickerTargets.every((n) => Boolean(n.style.sticker?.hideText));
+        addCheckRow("Show Text", textVisible, () => {
+          this.commitChange(() => {
+            const nextHide = textVisible;
+            for (const n of stickerTargets) {
+              const targetSticker = n.style.sticker;
+              if (targetSticker) {
+                targetSticker.hideText = nextHide || undefined;
+              }
+            }
+          });
+        });
+      }
+
+      if (indicatorTargets.length > 0) {
+        const allProgress = indicatorTargets.every(
+          (n) => this.getDescendantTaskStats(n).total > 0
+        );
+        const allLeafTask = indicatorTargets.every(
+          (n) => this.getDescendantTaskStats(n).total === 0 && Boolean(n.isTask)
+        );
+        const indicatorVisible = !indicatorTargets.every((n) =>
+          Boolean(n.style.hideTaskIndicator)
+        );
+        const indicatorNoun = allProgress
+          ? "Progress Indicator"
+          : allLeafTask
+            ? "Task Indicator"
+            : "Task Indicators";
+        addCheckRow(indicatorNoun, indicatorVisible, () => {
+          this.commitChange(() => {
+            const nextHide = indicatorVisible;
+            for (const n of indicatorTargets) {
+              const targetStyle = n.style;
+              targetStyle.hideTaskIndicator = nextHide || undefined;
+            }
+          });
+        });
+      }
+
+      if (hasCompletedInSelection) {
+        const showingCompleted = this.plugin.settings.hideCompletedTasks !== true;
+        addCheckRow("Completed Tasks", showingCompleted, () => {
+          void (async () => {
+            this.plugin.settings.hideCompletedTasks = showingCompleted;
+            await this.plugin.saveSettings();
+            this.renderAll();
+            if (this.viewPopoverOpen) this.renderViewPopover();
+            renderItems();
+          })();
+        });
+      }
+
+      if (countTargets.length > 0) {
+        const countVisible = !countTargets.every((n) => Boolean(n.style.hideCountBadge));
+        addCheckRow("Collapsed Counter", countVisible, () => {
+          this.commitChange(() => {
+            const nextHide = countVisible;
+            for (const n of countTargets) {
+              const targetStyle = n.style;
+              targetStyle.hideCountBadge = nextHide || undefined;
+            }
+          });
+        });
+      }
+
+      if (hasDisplayToggles) {
+        pop.createDiv({ cls: "pn-pop-divider" });
+      }
+
+      const curLine = !isMulti ? box.node.style.lineStyle ?? this.doc.defaultLineStyle : null;
+      const lineStyles: Array<[BranchLineStyle, string]> = [
+        ["tapered", "Tapered Branch"],
+        ["uniform", "Uniform Branch"],
+        ["dashed", "Dashed Branch"]
+      ];
+      for (const [val, label] of lineStyles) {
+        addCheckRow(label, curLine === val, () => {
+          this.commitChange(() => {
+            for (const n of targets) n.style.lineStyle = val;
+          });
+        });
+      }
+    };
+
+    renderItems();
+
+    const stageRect = this.stageEl.getBoundingClientRect();
+    const popW = 200;
+    const popH = Math.max(180, pop.offsetHeight || 220);
+    const left = Math.max(
+      12,
+      Math.min(pos.clientX - stageRect.left, stageRect.width - popW - 12)
+    );
+    const top = Math.max(
+      12,
+      Math.min(pos.clientY - stageRect.top, stageRect.height - popH - 12)
+    );
+    pop.setCssStyles({ left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
+
+    const onOutside = (ev: PointerEvent) => {
+      const t = ev.target as HTMLElement | null;
+      if (t && pop.contains(t)) return;
+      this.closeDisplayPopover();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") this.closeDisplayPopover();
+    };
+    window.setTimeout(() => {
+      window.addEventListener("pointerdown", onOutside, true);
+      window.addEventListener("keydown", onKey, true);
+    }, 0);
+    this.displayPopoverCleanup = () => {
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }
 
   private openNativeColorPicker(
@@ -6210,51 +6808,19 @@ export class PureNodeView extends TextFileView {
       if (!isRoot) {
         menu.addItem((item) =>
           item
-            .setTitle("Collapse Node")
+            .setTitle("Collapse")
             .setIcon("eye-off")
             .onClick(() => this.collapseSelectedNodes())
         );
         if (found.parent && found.parent.children.length > 1) {
           menu.addItem((item) =>
             item
-              .setTitle("Focus Only This Node")
+              .setTitle("Focus")
               .setIcon("focus")
               .onClick(() => this.focusSelectedNodes())
           );
         }
       }
-      menu.addItem((item) =>
-        item
-          .setTitle("Customize Icon / Emoji…")
-          .setIcon("palette")
-          .onClick(() => {
-            const existing = box.node.style.sticker;
-            const modal = new NodeIconModal(this.app, {
-              nodeLabel: box.node.text,
-              branchColor: box.color,
-              initialType: existing?.type,
-              initialValue: existing?.value,
-              initialColor: existing?.type === "lucide" ? existing.color : undefined,
-              onConfirm: (res) => {
-                this.commitChange(() => {
-                  const targetStyle = box.node.style;
-                  if (!res) {
-                    targetStyle.sticker = undefined;
-                  } else {
-                    targetStyle.sticker = {
-                      type: res.type,
-                      value: res.value,
-                      color: res.type === "lucide" ? res.color : undefined,
-                      size: targetStyle.sticker?.size ?? (res.type === "emoji" ? 28 : 24),
-                      position: targetStyle.sticker?.position ?? "above"
-                    };
-                  }
-                });
-              }
-            });
-            modal.open();
-          })
-      );
       if (isDesktopAiAvailable()) {
         menu.addItem((item) =>
           item
@@ -6280,38 +6846,19 @@ export class PureNodeView extends TextFileView {
             })
         );
       }
-      if (box.node.origin === "heading") {
-        const hasNote = Boolean(box.node.note && box.node.note.trim().length > 0);
-        menu.addItem((item) =>
-          item
-            .setTitle(hasNote ? "Edit Note" : "Add Note")
-            .setIcon("sticky-note")
-            .onClick(() => {
-              this.selectOnly(box.node.id);
-              this.viewPopoverTab = "node";
-              this.viewPopoverOpen = true;
-              this.renderViewPopover();
-              this.renderFloatingActions();
-              window.setTimeout(() => {
-                const ta = this.viewPopoverEl.querySelector<HTMLTextAreaElement>("textarea");
-                ta?.focus();
-              }, 20);
-            })
-        );
-      }
       menu.addSeparator();
     } else {
       const collapsibleCount = targets.filter((n) => Boolean(this.findNodeAndParent(n.id)?.parent)).length;
       if (collapsibleCount > 0) {
         menu.addItem((item) =>
           item
-            .setTitle(`Collapse Selected (${collapsibleCount})`)
+            .setTitle("Collapse")
             .setIcon("eye-off")
             .onClick(() => this.collapseSelectedNodes())
         );
         menu.addItem((item) =>
           item
-            .setTitle(`Focus Selected (${collapsibleCount})`)
+            .setTitle("Focus")
             .setIcon("focus")
             .onClick(() => this.focusSelectedNodes())
         );
@@ -6319,28 +6866,65 @@ export class PureNodeView extends TextFileView {
       }
     }
 
-    // Condensed Style Submenus (apply to all selected nodes)
-    this.addMenuSubmenu(
-      menu,
-      isMulti ? `Shape (${targets.length} nodes)` : "Shape",
-      "shapes",
-      (sub) => {
-        for (const s of NODE_SHAPES) {
-          sub.addItem((it) =>
-            it
-              .setTitle(s.label)
-              .setChecked(activeShape === s.id)
-              .onClick(() => {
-                this.commitChange(() => {
-                  for (const n of targets) n.style.shape = s.id;
-                });
-              })
-          );
-        }
+    // Streamlined Style Submenus (apply to all selected nodes)
+    this.addMenuSubmenu(menu, "Shape", "shapes", (sub) => {
+      for (const s of NODE_SHAPES) {
+        sub.addItem((it) =>
+          it
+            .setTitle(s.label)
+            .setChecked(activeShape === s.id)
+            .onClick(() => {
+              this.commitChange(() => {
+                for (const n of targets) n.style.shape = s.id;
+              });
+            })
+        );
       }
-    );
+    });
 
-    this.addMenuSubmenu(menu, "Branch & Border Color", "palette", (sub) => {
+    if (isMulti) {
+      this.addMenuSubmenu(menu, "Size", "maximize-2", (sub) => {
+        sub.addItem((it) =>
+          it
+            .setTitle("Match Clicked Node")
+            .setIcon("scan")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "reference", box))
+        );
+        sub.addItem((it) =>
+          it
+            .setTitle("Match Largest")
+            .setIcon("maximize-2")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "largest"))
+        );
+        sub.addItem((it) =>
+          it
+            .setTitle("Match Smallest")
+            .setIcon("minimize-2")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "smallest"))
+        );
+        sub.addItem((it) =>
+          it
+            .setTitle("Match Width")
+            .setIcon("move-horizontal")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "width"))
+        );
+        sub.addItem((it) =>
+          it
+            .setTitle("Match Height")
+            .setIcon("move-vertical")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "height"))
+        );
+        sub.addSeparator();
+        sub.addItem((it) =>
+          it
+            .setTitle("Reset Size")
+            .setIcon("rotate-ccw")
+            .onClick(() => this.matchSelectedNodeSizes(targets, "reset"))
+        );
+      });
+    }
+
+    this.addMenuSubmenu(menu, "Branch Color", "palette", (sub) => {
       sub.addItem((it) =>
         it
           .setTitle("Auto (Theme Default)")
@@ -6431,165 +7015,94 @@ export class PureNodeView extends TextFileView {
       );
     });
 
-    this.addMenuSubmenu(menu, "Branch Line", "git-branch", (sub) => {
-      const curLine = !isMulti ? box.node.style.lineStyle ?? this.doc.defaultLineStyle : null;
-      const styles: Array<[BranchLineStyle, string]> = [
-        ["tapered", "Tapered"],
-        ["uniform", "Uniform"],
-        ["dashed", "Dashed"]
-      ];
-      for (const [val, label] of styles) {
-        sub.addItem((it) =>
-          it
-            .setTitle(label)
-            .setChecked(curLine === val)
-            .onClick(() => {
-              this.commitChange(() => {
-                for (const n of targets) n.style.lineStyle = val;
-              });
-            })
-        );
-      }
-    });
-
-    const stickerTargets = targets.filter((n) => Boolean(n.style.sticker?.value));
-    const indicatorTargets = targets.filter(
-      (n) => this.getDescendantTaskStats(n).total > 0 || Boolean(n.isTask)
-    );
-    const hasCompletedInSelection = targets.some(
-      (n) => (n.isTask && n.taskChecked) || this.getDescendantTaskStats(n).done > 0
-    );
-    const countTargets = targets.filter((n) => n.children.length > 0);
-    const hasDisplayOptions =
-      stickerTargets.length > 0 ||
-      indicatorTargets.length > 0 ||
-      hasCompletedInSelection ||
-      countTargets.length > 0;
-
-    if (hasDisplayOptions) {
-      this.addMenuSubmenu(menu, "Display", "eye", (sub) => {
-        if (stickerTargets.length > 0) {
-          const textVisible = !stickerTargets.every((n) => Boolean(n.style.sticker?.hideText));
-          sub.addItem((it) =>
-            it
-              .setTitle("Show Text")
-              .setChecked(textVisible)
-              .onClick(() => {
-                this.commitChange(() => {
-                  const nextHide = textVisible;
-                  for (const n of stickerTargets) {
-                    const targetSticker = n.style.sticker;
-                    if (targetSticker) {
-                      targetSticker.hideText = nextHide || undefined;
-                    }
-                  }
-                });
-              })
-          );
-        }
-        if (indicatorTargets.length > 0) {
-          const allProgress = indicatorTargets.every(
-            (n) => this.getDescendantTaskStats(n).total > 0
-          );
-          const allLeafTask = indicatorTargets.every(
-            (n) => this.getDescendantTaskStats(n).total === 0 && Boolean(n.isTask)
-          );
-          const indicatorVisible = !indicatorTargets.every((n) =>
-            Boolean(n.style.hideTaskIndicator)
-          );
-          const indicatorNoun = allProgress
-            ? "Progress Indicator"
-            : allLeafTask
-              ? "Task Indicator"
-              : "Task Indicators";
-          sub.addItem((it) =>
-            it
-              .setTitle(indicatorNoun)
-              .setChecked(indicatorVisible)
-              .onClick(() => {
-                this.commitChange(() => {
-                  const nextHide = indicatorVisible;
-                  for (const n of indicatorTargets) {
-                    const targetStyle = n.style;
-                    targetStyle.hideTaskIndicator = nextHide || undefined;
-                  }
-                });
-              })
-          );
-        }
-        if (hasCompletedInSelection) {
-          const showingCompleted = this.plugin.settings.hideCompletedTasks !== true;
-          sub.addItem((it) =>
-            it
-              .setTitle("Completed Tasks")
-              .setChecked(showingCompleted)
-              .onClick(() => {
-                void (async () => {
-                  this.plugin.settings.hideCompletedTasks = showingCompleted;
-                  await this.plugin.saveSettings();
-                  this.renderAll();
-                  if (this.viewPopoverOpen) this.renderViewPopover();
-                })();
-              })
-          );
-        }
-        if (countTargets.length > 0) {
-          const countVisible = !countTargets.every((n) => Boolean(n.style.hideCountBadge));
-          sub.addItem((it) =>
-            it
-              .setTitle("Collapsed Counter")
-              .setChecked(countVisible)
-              .onClick(() => {
-                this.commitChange(() => {
-                  const nextHide = countVisible;
-                  for (const n of countTargets) {
-                    const targetStyle = n.style;
-                    targetStyle.hideCountBadge = nextHide || undefined;
-                  }
-                });
-              })
-          );
-        }
-      });
-    }
-
-    menu.addSeparator();
-    const allTasks = targets.every((n) => n.isTask);
     menu.addItem((item) =>
       item
-        .setTitle(allTasks ? "Remove Task Checkbox" : "Convert to Task")
-        .setIcon("check-square")
+        .setTitle("Display…")
+        .setIcon("eye")
         .onClick(() => {
-          this.commitChange(() => {
-            const nextVal = !allTasks;
-            for (const n of targets) {
-              n.isTask = nextVal || undefined;
-              if (nextVal) {
-                n.origin = "list";
-                n.headingLevel = undefined;
-              } else {
-                n.taskChecked = undefined;
-              }
+          this.openDisplayChecklistPopover(pos, targets, box);
+        })
+    );
+
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle("Icon / Emoji…")
+        .setIcon("smile")
+        .onClick(() => {
+          const existing = box.node.style.sticker;
+          const modal = new NodeIconModal(this.app, {
+            nodeLabel: isMulti ? `${targets.length} Nodes` : box.node.text,
+            branchColor: box.color,
+            initialType: existing?.type,
+            initialValue: existing?.value,
+            initialColor: existing?.type === "lucide" ? existing.color : undefined,
+            onConfirm: (res) => {
+              this.commitChange(() => {
+                for (const n of targets) {
+                  const targetStyle = n.style;
+                  if (!res) {
+                    targetStyle.sticker = undefined;
+                  } else {
+                    targetStyle.sticker = {
+                      type: res.type,
+                      value: res.value,
+                      color: res.type === "lucide" ? res.color : undefined,
+                      size: targetStyle.sticker?.size ?? (res.type === "emoji" ? 28 : 24),
+                      position: targetStyle.sticker?.position ?? "above",
+                      hideText: targetStyle.sticker?.hideText || undefined
+                    };
+                  }
+                }
+              });
             }
           });
+          modal.open();
+        })
+    );
+
+    const taskableMenuTargets = targets.filter((n) =>
+      Boolean(this.findNodeAndParent(n.id)?.parent)
+    );
+    if (taskableMenuTargets.length > 0) {
+      const allTasks = taskableMenuTargets.every((n) => n.isTask);
+      menu.addItem((item) =>
+        item
+          .setTitle(allTasks ? "Remove Task" : "Convert to Task")
+          .setIcon("check-square")
+          .onClick(() => {
+            this.commitChange(() => {
+              const nextVal = !allTasks;
+              for (const n of taskableMenuTargets) {
+                n.isTask = nextVal || undefined;
+                if (nextVal) {
+                  n.origin = "list";
+                  n.headingLevel = undefined;
+                } else {
+                  n.taskChecked = undefined;
+                }
+              }
+            });
+          })
+      );
+    }
+
+    menu.addItem((item) =>
+      item
+        .setTitle("Edit Style…")
+        .setIcon("sliders-horizontal")
+        .onClick(() => {
+          this.viewPopoverTab = "node";
+          this.viewPopoverOpen = true;
+          this.renderViewPopover();
+          this.renderFloatingActions();
         })
     );
 
     if (!isMulti) {
       menu.addItem((item) =>
         item
-          .setTitle("Tags, Note & Connections…")
-          .setIcon("sliders-horizontal")
-          .onClick(() => {
-            this.viewPopoverTab = "node";
-            this.viewPopoverOpen = true;
-            this.renderViewPopover();
-            this.renderFloatingActions();
-          })
-      );
-      menu.addItem((item) =>
-        item
-          .setTitle("Connect to Another Node…")
+          .setTitle("Connect To…")
           .setIcon("spline")
           .onClick(() => {
             this.connectSourceId = box.node.id;
@@ -6610,7 +7123,7 @@ export class PureNodeView extends TextFileView {
       if (!isRoot) {
         menu.addItem((item) =>
           item
-            .setTitle("Detach as Floating Root")
+            .setTitle("Detach as Root")
             .setIcon("ungroup")
             .onClick(() => this.detachNodeAsRoot(box.node.id))
         );
@@ -6621,7 +7134,7 @@ export class PureNodeView extends TextFileView {
     if (anyMoved) {
       menu.addItem((item) =>
         item
-          .setTitle(isMulti ? "Reset Selected Positions" : "Reset Position")
+          .setTitle("Reset Position")
           .setIcon("rotate-ccw")
           .onClick(() => {
             this.commitChange(() => {
@@ -6631,18 +7144,16 @@ export class PureNodeView extends TextFileView {
       );
     }
 
-    const anyResized = targets.some((n) => n.style.customWidth || n.style.customHeight);
+    const anyResized = !isMulti && Boolean(box.node.style.customWidth || box.node.style.customHeight);
     if (anyResized) {
       menu.addItem((item) =>
         item
-          .setTitle(isMulti ? "Reset Selected Sizes" : "Reset Size")
+          .setTitle("Reset Size")
           .setIcon("minimize-2")
           .onClick(() => {
             this.commitChange(() => {
-              for (const n of targets) {
-                n.style.customWidth = undefined;
-                n.style.customHeight = undefined;
-              }
+              box.node.style.customWidth = undefined;
+              box.node.style.customHeight = undefined;
             });
           })
       );
