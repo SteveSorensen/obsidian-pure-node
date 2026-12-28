@@ -1127,12 +1127,12 @@ export class PureNodeView extends TextFileView {
     this.outlineResizerEl.toggleClass("is-collapsed", !this.showOutline);
     const customOutlineBg = this.getEffectiveOutlineColor();
     if (customOutlineBg) {
-      this.outlineEl.style.setProperty("--pn-surface-sidebar", customOutlineBg);
+      this.rootEl.style.setProperty("--pn-outline-bg", customOutlineBg);
       const isDarkOutline = this.getAutoContrastTextColor(customOutlineBg) === "#ffffff";
       this.outlineEl.toggleClass("is-outline-dark", isDarkOutline);
       this.outlineEl.toggleClass("is-outline-light", !isDarkOutline);
     } else {
-      this.outlineEl.style.removeProperty("--pn-surface-sidebar");
+      this.rootEl.style.removeProperty("--pn-outline-bg");
       this.outlineEl.removeClass("is-outline-dark");
       this.outlineEl.removeClass("is-outline-light");
     }
@@ -1947,7 +1947,7 @@ export class PureNodeView extends TextFileView {
       outlinePicker.value = /^#[0-9a-f]{6}$/i.test(outlineSeed) ? outlineSeed : "#f5f5f5";
       outlinePicker.oninput = () => {
         outlineDot.setCssStyles({ backgroundColor: outlinePicker.value });
-        this.outlineEl.setCssProps({ "--pn-surface-sidebar": outlinePicker.value });
+        this.rootEl.setCssProps({ "--pn-outline-bg": outlinePicker.value });
         const isDarkOutline = this.getAutoContrastTextColor(outlinePicker.value) === "#ffffff";
         this.outlineEl.toggleClass("is-outline-dark", isDarkOutline);
         this.outlineEl.toggleClass("is-outline-light", !isDarkOutline);

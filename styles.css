@@ -80,6 +80,10 @@
   background: var(--background-primary);
 }
 
+.pn-root.has-outline-open .pn-workspace {
+  background: var(--pn-outline-bg, var(--pn-surface-sidebar));
+}
+
 /* ==================== CIRCULAR EDGE TOGGLE (PURE TASKS STYLE) ==================== */
 .pure-node-view-container button.pn-edge-toggle {
   position: absolute;
@@ -550,11 +554,15 @@
   overflow: hidden;
   outline: none;
   cursor: grab;
-  border-top-left-radius: var(--pn-radius-lg);
-  border-top-right-radius: var(--pn-radius-lg);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
   background-image: radial-gradient(var(--pn-dot-color, rgba(128, 128, 128, 0.24)) 1.25px, transparent 1.25px);
   background-size: 24px 24px;
   touch-action: none;
+}
+
+.pn-root.has-outline-open .pn-stage {
+  border-top-left-radius: var(--pn-radius-lg);
 }
 
 .pn-stage.pn-no-dots {
@@ -1082,14 +1090,14 @@ body.is-mobile .pure-node-view-container button.pn-task-btn::before {
   background: var(--pn-surface-active);
 }
 
-/* ==================== ROUNDED LEFT PANEL (PURE TASKS STYLE) ==================== */
+/* ==================== FLUSH LEFT PANEL + ROUNDED CANVAS SHEET ==================== */
 .pn-outline-panel {
   flex-shrink: 0;
   width: var(--pn-outline-w, 248px);
-  background: var(--pn-surface-sidebar);
-  border-top: 1px solid var(--pn-border-hairline);
-  border-right: 1px solid var(--pn-border-hairline);
-  border-top-right-radius: var(--pn-radius-lg);
+  background: var(--pn-outline-bg, var(--pn-surface-sidebar));
+  border-top: none;
+  border-right: none;
+  border-top-right-radius: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -3754,8 +3762,16 @@ body.pn-immersive-mode .workspace-leaf-content {
   top: calc(18px + env(safe-area-inset-top, 0px));
 }
 
-.pn-root.is-immersive .pn-outline-header {
-  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+.pn-root.is-immersive .pn-outline-panel .pn-panel-header {
+  padding-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+
+body.mod-macos.pn-immersive-mode:not(.is-fullscreen) .pn-root.is-immersive .pn-outline-panel .pn-panel-header {
+  padding-top: 44px;
+}
+
+body.mod-macos.pn-immersive-mode:not(.is-fullscreen) .pn-root.is-immersive button.pn-edge-toggle.is-left {
+  top: 39px;
 }
 
 .pure-node-view-container .pn-pop-footer-actions button.pn-pop-action-btn {
