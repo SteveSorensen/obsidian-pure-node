@@ -58,6 +58,33 @@ export const VIEW_TYPE_PURE_NODE = "pure-node-view";
 const SVG_NS = "http://www.w3.org/2000/svg";
 let nextSvgInstanceId = 0;
 
+interface CapacitorStatusBarPlugin {
+  hide?: () => Promise<void> | void;
+  show?: () => Promise<void> | void;
+}
+
+interface CapacitorWindow extends Window {
+  Capacitor?: {
+    Plugins?: {
+      StatusBar?: CapacitorStatusBarPlugin;
+    };
+  };
+}
+
+export function setNativeStatusBarHidden(hidden: boolean): void {
+  const capWin: CapacitorWindow = window;
+  const statusBar = capWin.Capacitor?.Plugins?.StatusBar;
+  if (!statusBar) return;
+  try {
+    const result = hidden ? statusBar.hide?.() : statusBar.show?.();
+    if (result && typeof result.catch === "function") {
+      void result.catch(() => {});
+    }
+  } catch {
+    // Ignore when native StatusBar control is unavailable on this platform
+  }
+}
+
 export class PureNodeView extends TextFileView {
   private plugin: PureNodePlugin;
   private doc: MindMapDocument;
@@ -100,7 +127,6 @@ export class PureNodeView extends TextFileView {
   private workspaceEl!: HTMLDivElement;
   private outlineEl!: HTMLDivElement;
   private outlineResizerEl!: HTMLDivElement;
-  private leftEdgeToggleEl!: HTMLButtonElement;
   private stageEl!: HTMLDivElement;
   private worldEl!: HTMLDivElement;
   private svgEl!: SVGSVGElement;
@@ -376,20 +402,9 @@ export class PureNodeView extends TextFileView {
     });
     this.attachTooltip(this.outlineResizerEl, {
       title: "Resize Outline",
-      subtitle: "Double-click to reset"
+      subtitle: "Drag left to hide · Double-click to reset"
     });
     this.attachOutlineResizer();
-    this.leftEdgeToggleEl = this.workspaceEl.createEl("button", {
-      cls: "pn-edge-toggle is-left"
-    });
-    this.attachTooltip(this.leftEdgeToggleEl, "Toggle Outline");
-    this.leftEdgeToggleEl.onpointerdown = (e) => e.stopPropagation();
-    this.leftEdgeToggleEl.onclick = () => {
-      this.showOutline = !this.showOutline;
-      this.plugin.settings.showOutlineByDefault = this.showOutline;
-      void this.plugin.saveSettings();
-      this.renderAll();
-    };
 
     this.stageEl = this.workspaceEl.createDiv({ cls: "pn-stage" });
     this.stageEl.tabIndex = 0;
@@ -1050,13 +1065,19 @@ export class PureNodeView extends TextFileView {
       const startX = e.clientX;
       const startW = this.outlineEl.getBoundingClientRect().width || this.plugin.settings.outlineWidth || 248;
       let latestW = Math.round(startW);
+      let willCollapse = false;
       this.workspaceEl.addClass("is-resizing-outline");
       resizer.addClass("is-resizing");
 
       const onMove = (ev: PointerEvent) => {
-        const nextW = Math.max(180, Math.min(520, Math.round(startW + (ev.clientX - startX))));
-        latestW = nextW;
-        this.workspaceEl.setCssProps({ "--pn-outline-w": `${nextW}px` });
+        const rawW = Math.round(startW + (ev.clientX - startX));
+        willCollapse = rawW < 110;
+        this.outlineEl.toggleClass("is-collapsing", willCollapse);
+        const clampedW = Math.max(160, Math.min(520, rawW));
+        if (!willCollapse) {
+          latestW = clampedW;
+        }
+        this.workspaceEl.setCssProps({ "--pn-outline-w": `${willCollapse ? Math.max(72, rawW) : clampedW}px` });
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
@@ -1064,6 +1085,15 @@ export class PureNodeView extends TextFileView {
         window.removeEventListener("pointercancel", onUp);
         this.workspaceEl.removeClass("is-resizing-outline");
         resizer.removeClass("is-resizing");
+        this.outlineEl.removeClass("is-collapsing");
+        if (willCollapse) {
+          this.showOutline = false;
+          this.plugin.settings.showOutlineByDefault = false;
+          this.workspaceEl.setCssProps({ "--pn-outline-w": `${latestW}px` });
+          void this.plugin.saveSettings();
+          this.renderAll();
+          return;
+        }
         this.plugin.settings.outlineWidth = latestW;
         void this.plugin.saveSettings();
       };
@@ -1082,10 +1112,14 @@ export class PureNodeView extends TextFileView {
   }
 
   public setImmersiveMode(enabled: boolean): void {
+    const changed = this.immersiveMode !== enabled;
     this.immersiveMode = enabled;
     document.body.toggleClass("pn-immersive-mode", enabled);
     if (this.rootEl) {
       this.rootEl.toggleClass("is-immersive", enabled);
+    }
+    if (changed) {
+      setNativeStatusBarHidden(enabled);
     }
   }
 
@@ -1148,7 +1182,6 @@ export class PureNodeView extends TextFileView {
     this.boxMap = layoutRes.boxMap;
     this.rootEl.toggleClass("is-large-map", this.boxes.length > 80);
 
-    this.renderEdgeToggles();
     this.renderFloatingActions();
     this.renderViewPopover();
     this.renderConnectBanner();
@@ -1160,16 +1193,6 @@ export class PureNodeView extends TextFileView {
       this.renderOutline();
     }
     this.updateTransform();
-  }
-
-  private renderEdgeToggles(): void {
-    this.leftEdgeToggleEl.empty();
-    setIcon(this.leftEdgeToggleEl, this.showOutline ? "chevron-left" : "chevron-right");
-    this.leftEdgeToggleEl.toggleClass("is-collapsed", !this.showOutline);
-    this.leftEdgeToggleEl.setAttribute(
-      "title",
-      this.showOutline ? "Hide Outline" : "Show Outline"
-    );
   }
 
   private renderFloatingActions(): void {
@@ -1762,6 +1785,26 @@ export class PureNodeView extends TextFileView {
         this.renderViewPopover();
       }
       this.renderFloatingActions();
+    };
+
+    const outlineBtn = actionRow.createEl("button", {
+      cls: `pn-pop-action-btn ${this.showOutline ? "is-active" : ""}`,
+      attr: {
+        type: "button",
+        "aria-label": this.showOutline ? "Hide Outline sidebar" : "Show Outline sidebar"
+      }
+    });
+    this.attachTooltip(outlineBtn, {
+      title: this.showOutline ? "Hide Outline" : "Show Outline",
+      subtitle: "Or drag seam left to close"
+    });
+    const outlineIco = outlineBtn.createSpan({ cls: "pn-pop-act-ico" });
+    setIcon(outlineIco, "panel-left");
+    outlineBtn.onclick = () => {
+      this.showOutline = !this.showOutline;
+      this.plugin.settings.showOutlineByDefault = this.showOutline;
+      void this.plugin.saveSettings();
+      this.renderAll();
     };
 
     const focusBtn = actionRow.createEl("button", {
@@ -3676,8 +3719,6 @@ export class PureNodeView extends TextFileView {
 
   private renderOutline(): void {
     this.outlineEl.empty();
-    const header = this.outlineEl.createDiv({ cls: "pn-panel-header" });
-    header.createSpan({ text: "Outline" });
 
     const list = this.outlineEl.createDiv({ cls: "pn-outline-list" });
     let draggedOutlineId: string | null = null;
@@ -4052,7 +4093,12 @@ export class PureNodeView extends TextFileView {
         };
       }
 
-      if (hiddenCount > 0 && !isEditingThisOutline) {
+      if (
+        hiddenCount > 0 &&
+        !isEditingThisOutline &&
+        this.isShowBranchCounts() &&
+        !node.style.hideCountBadge
+      ) {
         const badgeBtn = row.createEl("button", {
           cls: `pn-outline-count-badge ${isPartialCollapse ? "is-partial" : ""}`,
           text: isPartialCollapse ? `+${hiddenCount}` : `${hiddenCount}`,

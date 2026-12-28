@@ -1,4 +1,5 @@
 import { App, Modal, getIconIds, setIcon } from "obsidian";
+import { EMOJI_CATALOG } from "./emojiCatalog";
 
 const COLOR_SWATCHES = [
   { name: "Charcoal", hex: "#808080" },
@@ -21,164 +22,6 @@ const FEATURED_ICONS = [
   "code-2", "terminal", "cpu", "gamepad-2", "music", "camera", "image",
   "dollar-sign", "piggy-bank", "credit-card", "receipt", "shield", "lock",
   "trophy", "gift", "dog", "trees", "leaf", "hash", "folder"
-];
-
-/** Curated searchable Unicode emojis (rendered natively by macOS / iPadOS / Windows). */
-const EMOJI_ENTRIES: Array<[string, string]> = [
-  // Ideas & Planning
-  ["💡", "lightbulb idea bright"],
-  ["🧠", "brain think mind"],
-  ["✨", "sparkles magic ai"],
-  ["🚀", "rocket launch fast"],
-  ["🎯", "target goal bullseye"],
-  ["📅", "calendar date schedule plan"],
-  ["🗓️", "calendar schedule spiral"],
-  ["📋", "clipboard list checklist"],
-  ["✅", "check done complete task"],
-  ["☑️", "checkbox task done"],
-  ["📌", "pin pushpin note"],
-  ["📍", "location pin map"],
-  ["🚩", "flag milestone alert"],
-  ["🏁", "finish checkered flag goal"],
-  ["⏰", "alarm clock time"],
-  ["⏱️", "stopwatch timer"],
-  ["⏳", "hourglass wait time"],
-  ["🔔", "bell notification reminder"],
-  ["📝", "memo note write"],
-  ["✏️", "pencil edit draw"],
-  ["🖊️", "pen write"],
-  ["📚", "books study read library"],
-  ["📖", "book open read"],
-  ["📓", "notebook journal"],
-  ["🗂️", "dividers organize folder"],
-  ["📁", "folder file"],
-  ["🗃️", "card file box archive"],
-  ["🔍", "search magnifying glass"],
-  ["🧩", "puzzle piece problem"],
-  ["🔗", "link chain connect"],
-  ["⚡", "lightning zap fast energy"],
-  ["🔥", "fire hot flame"],
-  ["⭐", "star favorite"],
-  ["🌟", "glowing star"],
-  ["💎", "gem diamond value"],
-  ["🏆", "trophy award win"],
-  ["🥇", "medal first gold"],
-  ["🎉", "party celebrate"],
-  ["🎁", "gift present"],
-  ["🏷️", "tag label price"],
-  // Work, Business & Finance
-  ["💼", "briefcase work business"],
-  ["📊", "chart bar analytics data"],
-  ["📈", "chart up growth trend"],
-  ["📉", "chart down"],
-  ["💰", "money bag finance cash"],
-  ["💵", "dollar cash money"],
-  ["💳", "credit card payment"],
-  ["🧾", "receipt invoice"],
-  ["🏦", "bank finance"],
-  ["🤝", "handshake deal partner"],
-  ["📣", "megaphone announce marketing"],
-  ["🎤", "microphone present speak"],
-  ["🎓", "graduation learn course"],
-  ["🏫", "school education"],
-  ["🏢", "office building work"],
-  ["📬", "mailbox email inbox"],
-  ["✉️", "envelope mail letter"],
-  ["📞", "phone call contact"],
-  ["💬", "speech bubble chat comment"],
-  ["🗓️", "schedule planner"],
-  // Tech & Tools
-  ["💻", "laptop computer code"],
-  ["🖥️", "desktop monitor"],
-  ["📱", "phone mobile iphone"],
-  ["⌚", "watch smartwatch"],
-  ["⌨️", "keyboard type"],
-  ["🖨️", "printer print"],
-  ["📷", "camera photo"],
-  ["🎥", "video camera film"],
-  ["🎧", "headphones audio music"],
-  ["🔌", "plug power"],
-  ["🔋", "battery energy"],
-  ["⚙️", "gear settings config"],
-  ["🔧", "wrench tool fix"],
-  ["🔨", "hammer build tool"],
-  ["🛠️", "tools build repair"],
-  ["🔒", "lock security private"],
-  ["🔓", "unlock open"],
-  ["🔑", "key access secret"],
-  ["🛡️", "shield protect security"],
-  ["🤖", "robot ai bot"],
-  ["🛰️", "satellite space"],
-  ["📡", "antenna signal"],
-  ["🌐", "globe web internet"],
-  // Travel, Places & Home
-  ["🏠", "home house"],
-  ["🏡", "house garden home"],
-  ["🌍", "earth world globe travel"],
-  ["🗺️", "world map travel"],
-  ["🧭", "compass navigate direction"],
-  ["✈️", "airplane flight travel"],
-  ["🚗", "car drive auto"],
-  ["🚆", "train transit"],
-  ["🚲", "bicycle bike"],
-  ["⛵", "sailboat boat"],
-  ["🧳", "luggage suitcase travel"],
-  ["🎒", "backpack bag hike"],
-  ["🏕️", "camping tent outdoors"],
-  ["🏔️", "mountain snow peak"],
-  ["🏖️", "beach vacation island"],
-  ["🏨", "hotel stay"],
-  ["⛷️", "skiing snow winter"],
-  ["🏃", "running fitness exercise"],
-  ["🏋️", "weights gym fitness"],
-  ["🧘", "meditate mindfulness yoga"],
-  // Nature, Weather & Food
-  ["☀️", "sun bright weather"],
-  ["🌙", "moon night sleep"],
-  ["☁️", "cloud weather"],
-  ["🌈", "rainbow color"],
-  ["🌱", "seedling grow plant"],
-  ["🌿", "herb leaf nature"],
-  ["🌳", "tree forest nature"],
-  ["🌸", "flower blossom"],
-  ["🐾", "paw pet dog cat"],
-  ["🐶", "dog pet"],
-  ["🐱", "cat pet"],
-  ["☕", "coffee cafe drink"],
-  ["🍎", "apple fruit health"],
-  ["🍽️", "utensils food dinner"],
-  ["🛒", "shopping cart grocery"],
-  ["🎨", "palette art design"],
-  ["🎵", "music note song"],
-  ["🎬", "clapper movie film"],
-  ["🎮", "game controller play"],
-  ["❤️", "heart love"],
-  ["🧡", "orange heart"],
-  ["💛", "yellow heart"],
-  ["💚", "green heart"],
-  ["💙", "blue heart"],
-  ["💜", "purple heart"],
-  // People, Reactions & Status
-  ["👍", "thumbs up approve yes"],
-  ["👎", "thumbs down no"],
-  ["🙌", "hands celebrate"],
-  ["👏", "clap applause"],
-  ["👀", "eyes look watch review"],
-  ["🤔", "thinking wonder question"],
-  ["😀", "smile happy grin"],
-  ["😎", "cool sunglasses"],
-  ["🥳", "party face celebrate"],
-  ["⚠️", "warning caution alert"],
-  ["❗", "exclamation important"],
-  ["❓", "question help"],
-  ["🚫", "prohibited block no"],
-  ["♻️", "recycle repeat loop"],
-  ["🔄", "refresh sync cycle"],
-  ["➕", "plus add"],
-  ["➖", "minus remove"],
-  ["➡️", "arrow right next"],
-  ["⬆️", "arrow up"],
-  ["⬇️", "arrow down"]
 ];
 
 function isLikelyEmojiInput(str: string): boolean {
@@ -302,17 +145,19 @@ export class NodeIconModal extends Modal {
           const raw = query.trim();
           const q = raw.toLowerCase();
 
-          let list: Array<[string, string]> = EMOJI_ENTRIES;
+          let list: ReadonlyArray<readonly [string, string]> = EMOJI_CATALOG;
           if (isLikelyEmojiInput(raw)) {
             this.selectedEmoji = raw;
             updatePreview();
             list = [
               [raw, "custom emoji"],
-              ...EMOJI_ENTRIES.filter(([em]) => em !== raw)
+              ...EMOJI_CATALOG.filter(([em]) => em !== raw)
             ];
           } else if (q) {
-            list = EMOJI_ENTRIES.filter(
-              ([em, keywords]) => em.includes(raw) || keywords.includes(q)
+            const terms = q.split(/\s+/).filter(Boolean);
+            list = EMOJI_CATALOG.filter(
+              ([em, keywords]) =>
+                em.includes(raw) || terms.every((t) => keywords.includes(t))
             );
           }
 
@@ -328,7 +173,7 @@ export class NodeIconModal extends Modal {
             const cell = emojiGrid.createEl("button", {
               cls: `pn-icon-cell pn-emoji-cell ${this.selectedEmoji === em ? "is-selected" : ""}`,
               text: em,
-              attr: { type: "button", title: keywords.split(" ")[0], "aria-label": keywords }
+              attr: { type: "button", title: keywords, "aria-label": keywords }
             });
             cell.addEventListener("click", () => {
               this.selectedEmoji = em;

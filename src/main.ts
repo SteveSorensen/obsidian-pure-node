@@ -2,7 +2,7 @@ import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureNodeSettings } from "./types";
 import { ensurePureNodeFrontmatter, isFileInMindMapsFolder, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
 import { shouldAutoStandardizeFile, standardizeMarkdownText } from "./standardizer";
-import { PureNodeView, VIEW_TYPE_PURE_NODE } from "./view";
+import { PureNodeView, VIEW_TYPE_PURE_NODE, setNativeStatusBarHidden } from "./view";
 import { PureNodeSettingTab } from "./settings";
 
 export default class PureNodePlugin extends Plugin {
@@ -168,7 +168,10 @@ export default class PureNodePlugin extends Plugin {
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
         if (!leaf || !(leaf.view instanceof PureNodeView)) {
-          document.body.removeClass("pn-immersive-mode");
+          if (document.body.hasClass("pn-immersive-mode")) {
+            document.body.removeClass("pn-immersive-mode");
+            setNativeStatusBarHidden(false);
+          }
         }
         this.maybeStandardizePreviousMarkdownFile(leaf);
         this.attachMarkdownHeaderButtons();
@@ -205,7 +208,10 @@ export default class PureNodePlugin extends Plugin {
   }
 
   public onunload(): void {
-    document.body.removeClass("pn-immersive-mode");
+    if (document.body.hasClass("pn-immersive-mode")) {
+      document.body.removeClass("pn-immersive-mode");
+      setNativeStatusBarHidden(false);
+    }
     for (const timer of this.pendingStandardizeTimers.values()) {
       window.clearTimeout(timer);
     }
