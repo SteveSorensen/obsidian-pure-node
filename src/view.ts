@@ -13,8 +13,7 @@ import {
   NodeFillMode,
   NodeShape,
   NodeStyle,
-  StickerPosition,
-  ThemeId
+  StickerPosition
 } from "./types";
 import {
   assignMetaKeys,
@@ -3724,6 +3723,22 @@ export class PureNodeView extends TextFileView {
         this.dropNodeInOutline(sourceId, node.id, pos);
       };
 
+      const isDarkOutline =
+        this.outlineEl.hasClass("is-outline-dark") ||
+        (!this.outlineEl.hasClass("is-outline-light") &&
+          document.body.classList.contains("theme-dark"));
+      const outlineBranchColor = (() => {
+        if (isDarkOutline) return branchColor;
+        const rgb = this.parseHexRgb(branchColor);
+        if (!rgb) return branchColor;
+        const toLin = (c: number) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        const lum = 0.2126 * toLin(rgb[0]) + 0.7152 * toLin(rgb[1]) + 0.0722 * toLin(rgb[2]);
+        return lum > 0.62 ? this.mixHexColors(branchColor, "#78350f", 0.34) : branchColor;
+      })();
+
       if (hasChildren) {
         const chev = row.createSpan({
           cls: `pn-outline-chev ${isFullyCollapsed ? "is-collapsed" : ""} ${
@@ -3731,9 +3746,9 @@ export class PureNodeView extends TextFileView {
           }`
         });
         if (depth >= 1) {
-          const chevCheckColor = this.getAutoContrastTextColor(branchColor);
+          const chevCheckColor = this.getAutoContrastTextColor(outlineBranchColor);
           chev.setCssProps({
-            "--pn-branch-color": branchColor,
+            "--pn-branch-color": outlineBranchColor,
             "--pn-chev-fg": chevCheckColor
           });
         }
@@ -3750,16 +3765,16 @@ export class PureNodeView extends TextFileView {
         };
       } else if (!node.isTask && depth >= 1) {
         const dot = row.createSpan({ cls: "pn-outline-dot" });
-        dot.setCssProps({ "--pn-branch-color": branchColor });
+        dot.setCssProps({ "--pn-branch-color": outlineBranchColor });
       }
 
       const outlineTaskStats = this.getDescendantTaskStats(node);
       const outlineRingColor =
         depth === 0
-          ? this.outlineEl.hasClass("is-outline-dark")
+          ? isDarkOutline
             ? "#e2e8f0"
             : "#334155"
-          : branchColor;
+          : outlineBranchColor;
       const outlineCheckFg = this.getAutoContrastTextColor(outlineRingColor);
 
       if (outlineTaskStats.total > 0) {
