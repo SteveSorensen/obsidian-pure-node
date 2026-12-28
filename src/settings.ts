@@ -9,9 +9,19 @@ import {
   TFolder
 } from "obsidian";
 import type PureNodePlugin from "./main";
-import { AiProvider, BranchLineStyle, DEFAULT_AI_MODELS, LayoutMode, NodeShape, ThemeId } from "./types";
+import {
+  AiProvider,
+  BorderWeight,
+  BranchLineStyle,
+  DEFAULT_AI_MODELS,
+  LayoutMode,
+  MapFontId,
+  MapShadowLevel,
+  NodeShape,
+  ThemeId
+} from "./types";
 import { normalizeFolderPath } from "./parser";
-import { THEMES } from "./themes";
+import { MAP_FONTS, THEMES } from "./themes";
 import { NODE_SHAPES } from "./shapes";
 import { AiModelOption, isDesktopAiAvailable, listAvailableModels, testAiConnection } from "./ai";
 
@@ -68,10 +78,16 @@ export class PureNodeSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     if (key === "autoOpenPureNode") return s.autoOpenPureNode;
     if (key === "showBackgroundDots") return s.showBackgroundDots;
+    if (key === "showBranchCounts") return s.showBranchCounts !== false;
+    if (key === "showOutlineGuides") return Boolean(s.showOutlineGuides);
+    if (key === "hideCompletedTasks") return Boolean(s.hideCompletedTasks);
     if (key === "defaultLayout") return s.defaultLayout;
     if (key === "defaultTheme") return s.defaultTheme;
+    if (key === "defaultFont") return s.defaultFont || "default";
     if (key === "defaultShape") return s.defaultShape;
     if (key === "defaultLineStyle") return s.defaultLineStyle;
+    if (key === "defaultShadow") return s.defaultShadow || "soft";
+    if (key === "defaultBorderWeight") return s.defaultBorderWeight || "normal";
     if (key === "showOutlineByDefault") return s.showOutlineByDefault;
     if (key === "autoStandardizeOnSave") return s.autoStandardizeOnSave;
     if (key === "standardizeTitleCase") return s.standardizeTitleCase;
@@ -85,14 +101,26 @@ export class PureNodeSettingTab extends PluginSettingTab {
       this.plugin.settings.autoOpenPureNode = Boolean(value);
     } else if (key === "showBackgroundDots") {
       this.plugin.settings.showBackgroundDots = Boolean(value);
+    } else if (key === "showBranchCounts") {
+      this.plugin.settings.showBranchCounts = Boolean(value);
+    } else if (key === "showOutlineGuides") {
+      this.plugin.settings.showOutlineGuides = Boolean(value);
+    } else if (key === "hideCompletedTasks") {
+      this.plugin.settings.hideCompletedTasks = Boolean(value);
     } else if (key === "defaultLayout") {
       this.plugin.settings.defaultLayout = value as LayoutMode;
     } else if (key === "defaultTheme") {
       this.plugin.settings.defaultTheme = value as ThemeId;
+    } else if (key === "defaultFont") {
+      this.plugin.settings.defaultFont = value as MapFontId;
     } else if (key === "defaultShape") {
       this.plugin.settings.defaultShape = value as NodeShape;
     } else if (key === "defaultLineStyle") {
       this.plugin.settings.defaultLineStyle = value as BranchLineStyle;
+    } else if (key === "defaultShadow") {
+      this.plugin.settings.defaultShadow = value as MapShadowLevel;
+    } else if (key === "defaultBorderWeight") {
+      this.plugin.settings.defaultBorderWeight = value as BorderWeight;
     } else if (key === "showOutlineByDefault") {
       this.plugin.settings.showOutlineByDefault = Boolean(value);
     } else if (key === "autoStandardizeOnSave") {
@@ -122,6 +150,11 @@ export class PureNodeSettingTab extends PluginSettingTab {
     const shapeOptions: Record<string, string> = {};
     for (const shape of NODE_SHAPES) {
       shapeOptions[shape.id] = shape.label;
+    }
+
+    const fontOptions: Record<string, string> = {};
+    for (const font of MAP_FONTS) {
+      fontOptions[font.id] = font.label;
     }
 
     const items: SettingDefinitionItem[] = [
@@ -159,79 +192,183 @@ export class PureNodeSettingTab extends PluginSettingTab {
         }
       },
       {
-        name: "Show background alignment dots",
-        desc: "Display a subtle dot grid on the mind map canvas.",
-        control: {
-          type: "toggle",
-          key: "showBackgroundDots",
-          defaultValue: false
-        }
-      },
-      {
-        name: "Default layout",
-        desc: "Layout applied to new mind maps or notes without saved layout metadata.",
-        control: {
-          type: "dropdown",
-          key: "defaultLayout",
-          defaultValue: "mindmap",
-          options: {
-            mindmap: "Map (Balanced)",
-            right: "Right",
-            left: "Left",
-            radial: "Radial",
-            line: "Line",
-            logic: "Logic",
-            vertical: "Tree",
-            orgchart: "Org Chart",
-            flowchart: "Flowchart",
-            timeline: "Timeline",
-            fishbone: "Fishbone",
-            columns: "Columns"
+        type: "group",
+        heading: "New Map Defaults",
+        items: [
+          {
+            name: "Default layout",
+            desc: "Layout applied to new mind maps or notes without saved layout metadata.",
+            control: {
+              type: "dropdown",
+              key: "defaultLayout",
+              defaultValue: "mindmap",
+              options: {
+                mindmap: "Map (Balanced)",
+                right: "Right",
+                left: "Left",
+                radial: "Radial",
+                line: "Line",
+                logic: "Logic",
+                vertical: "Tree",
+                orgchart: "Org Chart",
+                flowchart: "Flowchart",
+                timeline: "Timeline",
+                fishbone: "Fishbone",
+                columns: "Columns"
+              }
+            }
+          },
+          {
+            name: "Default theme",
+            desc: "Color palette for branches and nodes (adapts automatically to light and dark mode).",
+            control: {
+              type: "dropdown",
+              key: "defaultTheme",
+              defaultValue: "classic",
+              options: themeOptions
+            }
+          },
+          {
+            name: "Default font",
+            desc: "Canvas font applied to new mind maps or notes without a saved font override.",
+            control: {
+              type: "dropdown",
+              key: "defaultFont",
+              defaultValue: "default",
+              options: fontOptions
+            }
+          },
+          {
+            name: "Default node shape",
+            desc: "Default visual shape for nodes that do not have an individual shape override.",
+            control: {
+              type: "dropdown",
+              key: "defaultShape",
+              defaultValue: "rounded",
+              options: shapeOptions
+            }
+          },
+          {
+            name: "Default branch line style",
+            desc: "Tapered organic branches, uniform strokes, or dashed lines.",
+            control: {
+              type: "dropdown",
+              key: "defaultLineStyle",
+              defaultValue: "tapered",
+              options: {
+                tapered: "Tapered",
+                uniform: "Uniform",
+                dashed: "Dashed"
+              }
+            }
+          },
+          {
+            name: "Default node shadow",
+            desc: "Elevation shadow preset applied to new mind maps.",
+            control: {
+              type: "dropdown",
+              key: "defaultShadow",
+              defaultValue: "soft",
+              options: {
+                off: "Off",
+                soft: "Soft",
+                raised: "Raised"
+              }
+            }
+          },
+          {
+            name: "Default border thickness",
+            desc: "Map-wide shape border thickness applied to new mind maps.",
+            control: {
+              type: "dropdown",
+              key: "defaultBorderWeight",
+              defaultValue: "normal",
+              options: {
+                thin: "Thin",
+                normal: "Normal",
+                bold: "Bold"
+              }
+            }
+          },
+          {
+            name: "Show background alignment dots",
+            desc: "Display a subtle dot grid on new mind maps.",
+            control: {
+              type: "toggle",
+              key: "showBackgroundDots",
+              defaultValue: true
+            }
+          },
+          {
+            name: "Show collapsed branch counts",
+            desc: "Display hidden child count badges on collapsed nodes in new mind maps.",
+            control: {
+              type: "toggle",
+              key: "showBranchCounts",
+              defaultValue: true
+            }
+          },
+          {
+            name: "Show Outline panel by default",
+            desc: "Open the synchronized Outline sidebar automatically when opening a mind map.",
+            control: {
+              type: "toggle",
+              key: "showOutlineByDefault",
+              defaultValue: false
+            }
+          },
+          {
+            name: "Default Outline color",
+            desc: "Default background color for the Outline sidebar on new mind maps (can be overridden per map). Reset to follow your Obsidian theme.",
+            render: (setting: Setting) => {
+              const fallbackHex = document.body.classList.contains("theme-dark")
+                ? "#1e1e1e"
+                : "#f5f5f5";
+              setting.addColorPicker((picker) => {
+                picker
+                  .setValue(this.plugin.settings.outlineColor || fallbackHex)
+                  .onChange((value) => {
+                    void (async () => {
+                      this.plugin.settings.outlineColor = value;
+                      await this.plugin.saveSettings();
+                    })();
+                  });
+              });
+              if (this.plugin.settings.outlineColor) {
+                setting.addExtraButton((btn) => {
+                  btn
+                    .setIcon("rotate-ccw")
+                    .setTooltip("Reset to Obsidian theme default")
+                    .onClick(() => {
+                      void (async () => {
+                        this.plugin.settings.outlineColor = undefined;
+                        await this.plugin.saveSettings();
+                        this.update();
+                      })();
+                    });
+                });
+              }
+            }
+          },
+          {
+            name: "Show Outline indentation guides",
+            desc: "Display vertical indentation lines in the Outline sidebar on new mind maps.",
+            control: {
+              type: "toggle",
+              key: "showOutlineGuides",
+              defaultValue: false
+            }
+          },
+          {
+            name: "Hide completed tasks by default",
+            desc: "Hide checked tasks and fully completed branches on new mind maps.",
+            control: {
+              type: "toggle",
+              key: "hideCompletedTasks",
+              defaultValue: false
+            }
           }
-        }
-      },
-      {
-        name: "Default theme",
-        desc: "Color palette for branches and nodes (adapts automatically to light and dark mode).",
-        control: {
-          type: "dropdown",
-          key: "defaultTheme",
-          defaultValue: "rainbow",
-          options: themeOptions
-        }
-      },
-      {
-        name: "Default node shape",
-        desc: "Default visual shape for nodes that do not have an individual shape override.",
-        control: {
-          type: "dropdown",
-          key: "defaultShape",
-          defaultValue: "rounded",
-          options: shapeOptions
-        }
-      },
-      {
-        name: "Default branch line style",
-        desc: "Tapered organic branches, uniform strokes, or dashed lines.",
-        control: {
-          type: "dropdown",
-          key: "defaultLineStyle",
-          defaultValue: "tapered",
-          options: {
-            tapered: "Tapered",
-            uniform: "Uniform",
-            dashed: "Dashed"
-          }
-        }
-      },
-      {
-        name: "Show Outline panel by default",
-        desc: "Open the synchronized Outline sidebar automatically when opening a mind map.",
-        control: {
-          type: "toggle",
-          key: "showOutlineByDefault",
-          defaultValue: false
-        }
+        ]
       },
       {
         type: "group",

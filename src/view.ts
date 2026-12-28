@@ -77,6 +77,7 @@ export class PureNodeView extends TextFileView {
   private editingNodeId: string | null = null;
   private editingOutlineNodeId: string | null = null;
   private selectMode = false;
+  private immersiveMode = false;
   private showOutline = false;
   private viewPopoverOpen = false;
   private layoutDropdownOpen = false;
@@ -446,6 +447,7 @@ export class PureNodeView extends TextFileView {
   }
 
   public async onClose(): Promise<void> {
+    this.setImmersiveMode(false);
     this.closeDisplayPopover();
     this.hideTooltip();
     if (this.bodyThemeObserver) {
@@ -746,6 +748,27 @@ export class PureNodeView extends TextFileView {
     return document.body.classList.contains("theme-dark");
   }
 
+  private isShowBackgroundDots(): boolean {
+    return this.doc?.showBackgroundDots ?? this.plugin.settings.showBackgroundDots;
+  }
+
+  private isShowBranchCounts(): boolean {
+    return this.doc?.showBranchCounts ?? this.plugin.settings.showBranchCounts !== false;
+  }
+
+  private isShowOutlineGuides(): boolean {
+    return this.doc?.showOutlineGuides ?? Boolean(this.plugin.settings.showOutlineGuides);
+  }
+
+  private isHideCompletedTasks(): boolean {
+    return this.doc?.hideCompletedTasks ?? Boolean(this.plugin.settings.hideCompletedTasks);
+  }
+
+  private getEffectiveOutlineColor(): string | undefined {
+    if (this.doc?.outlineColor === "default") return undefined;
+    return this.doc?.outlineColor || this.plugin.settings.outlineColor || undefined;
+  }
+
   private getAutoContrastTextColor(hexColor: string): string {
     const rgb = this.parseHexRgb(hexColor);
     if (!rgb) return "#1e293b";
@@ -982,7 +1005,7 @@ export class PureNodeView extends TextFileView {
   }
 
   private toggleRootSideFold(root: MindNode, targetSide: "left" | "right"): void {
-    const hideCompleted = this.plugin.settings.hideCompletedTasks === true;
+    const hideCompleted = this.isHideCompletedTasks();
     const eligible = root.children.filter(
       (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false))
     );
@@ -1058,6 +1081,20 @@ export class PureNodeView extends TextFileView {
     });
   }
 
+  public setImmersiveMode(enabled: boolean): void {
+    this.immersiveMode = enabled;
+    document.body.toggleClass("pn-immersive-mode", enabled);
+    if (this.rootEl) {
+      this.rootEl.toggleClass("is-immersive", enabled);
+    }
+  }
+
+  public toggleImmersiveMode(): void {
+    this.setImmersiveMode(!this.immersiveMode);
+    this.renderViewPopover();
+    this.renderFloatingActions();
+  }
+
   private renderAll(): void {
     if (!this.rootEl) return;
     this.hideTooltip();
@@ -1070,8 +1107,8 @@ export class PureNodeView extends TextFileView {
     } else {
       this.stageEl.style.removeProperty("--pn-map-font");
     }
-    this.stageEl.toggleClass("pn-no-dots", !this.plugin.settings.showBackgroundDots);
-    this.stageEl.toggleClass("pn-hide-counts", this.plugin.settings.showBranchCounts === false);
+    this.stageEl.toggleClass("pn-no-dots", !this.isShowBackgroundDots());
+    this.stageEl.toggleClass("pn-hide-counts", !this.isShowBranchCounts());
     this.stageEl.toggleClass("is-select-mode", this.selectMode);
     const shadowLevel: MapShadowLevel =
       this.doc.shadowLevel ?? (this.doc.flatStyle ? "off" : "soft");
@@ -1080,14 +1117,15 @@ export class PureNodeView extends TextFileView {
     this.rootEl.toggleClass("is-canvas-dark", this.isDarkMode());
     this.rootEl.toggleClass("is-canvas-light", !this.isDarkMode());
     this.rootEl.toggleClass("has-outline-open", this.showOutline);
+    this.rootEl.toggleClass("is-immersive", this.immersiveMode);
     if (this.plugin.settings.outlineWidth) {
       this.workspaceEl.setCssProps({ "--pn-outline-w": `${this.plugin.settings.outlineWidth}px` });
     }
 
     this.outlineEl.toggleClass("is-collapsed", !this.showOutline);
-    this.outlineEl.toggleClass("pn-hide-guides", !this.plugin.settings.showOutlineGuides);
+    this.outlineEl.toggleClass("pn-hide-guides", !this.isShowOutlineGuides());
     this.outlineResizerEl.toggleClass("is-collapsed", !this.showOutline);
-    const customOutlineBg = this.plugin.settings.outlineColor;
+    const customOutlineBg = this.getEffectiveOutlineColor();
     if (customOutlineBg) {
       this.outlineEl.style.setProperty("--pn-surface-sidebar", customOutlineBg);
       const isDarkOutline = this.getAutoContrastTextColor(customOutlineBg) === "#ffffff";
@@ -1103,8 +1141,8 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks),
-      this.plugin.settings.showBranchCounts !== false
+      this.isHideCompletedTasks(),
+      this.isShowBranchCounts()
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -1140,12 +1178,10 @@ export class PureNodeView extends TextFileView {
     if (this.selectMode) {
       const exitSelectBtn = this.floatingActionsEl.createEl("button", {
         cls: "pn-floating-mode-pill",
+        text: "Done",
         attr: { type: "button" }
       });
       this.attachTooltip(exitSelectBtn, "Exit box select mode");
-      const ico = exitSelectBtn.createSpan({ cls: "pn-floating-pill-ico" });
-      setIcon(ico, "box-select");
-      exitSelectBtn.createSpan({ text: "Done" });
       exitSelectBtn.onclick = (e) => {
         e.stopPropagation();
         this.selectMode = false;
@@ -1172,6 +1208,21 @@ export class PureNodeView extends TextFileView {
   private openAddMenu(anchorEl: HTMLElement): void {
     const rect = anchorEl.getBoundingClientRect();
     const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle("New Mind Map")
+        .setIcon("file-plus")
+        .onClick(() => {
+          void (async () => {
+            this.viewPopoverOpen = false;
+            this.renderViewPopover();
+            this.renderFloatingActions();
+            await this.flushSave();
+            await this.plugin.createNewMindMap();
+          })();
+        })
+    );
+    menu.addSeparator();
     menu.addItem((item) =>
       item
         .setTitle("Add Child Node")
@@ -1409,10 +1460,43 @@ export class PureNodeView extends TextFileView {
       const depthRow = this.viewPopoverEl.createDiv({ cls: "pn-pop-row" });
       depthRow.createSpan({ cls: "pn-pop-label", text: "Depth" });
       const seg = depthRow.createDiv({ cls: "pn-depth-seg" });
-      const currentVal =
-        this.doc.maxDepth && this.doc.maxDepth > 0 && this.doc.maxDepth < docMaxLevel
-          ? this.doc.maxDepth
-          : 0;
+      const inferCurrentDepth = (): number | null => {
+        if (this.doc.maxDepth && this.doc.maxDepth > 0 && this.doc.maxDepth < docMaxLevel) {
+          return this.doc.maxDepth;
+        }
+        const hasAnyCollapsed = (n: MindNode): boolean =>
+          Boolean(n.collapsed || n.hidden) || n.children.some(hasAnyCollapsed);
+        if (!this.doc.roots.some(hasAnyCollapsed)) return 0;
+
+        for (let lvl = 1; lvl <= Math.min(docMaxLevel - 1, 5); lvl++) {
+          let matches = true;
+          const check = (n: MindNode, depth: number) => {
+            if (!matches) return;
+            if (n.hidden) {
+              if (depth + 1 < lvl) matches = false;
+              return;
+            }
+            if (n.children.length > 0) {
+              const shouldCollapse = depth + 1 >= lvl;
+              if (shouldCollapse && !n.collapsed) {
+                matches = false;
+                return;
+              }
+              if (!shouldCollapse && n.collapsed) {
+                matches = false;
+                return;
+              }
+              if (!shouldCollapse) {
+                for (const c of n.children) check(c, depth + 1);
+              }
+            }
+          };
+          for (const r of this.doc.roots) check(r, 0);
+          if (matches) return lvl;
+        }
+        return null;
+      };
+      const currentVal = inferCurrentDepth();
       const maxSteps = Math.min(docMaxLevel - 1, 5);
       const choices: Array<{ val: number; label: string }> = [];
       for (let lvl = 1; lvl <= maxSteps; lvl++) {
@@ -1614,7 +1698,7 @@ export class PureNodeView extends TextFileView {
           e.stopPropagation();
           this.fontDropdownOpen = false;
           this.commitChange(() => {
-            this.doc.fontFamily = f.id === "default" ? undefined : f.id;
+            this.doc.fontFamily = f.id;
           });
         };
       }
@@ -1678,6 +1762,24 @@ export class PureNodeView extends TextFileView {
         this.renderViewPopover();
       }
       this.renderFloatingActions();
+    };
+
+    const focusBtn = actionRow.createEl("button", {
+      cls: `pn-pop-action-btn ${this.immersiveMode ? "is-active" : ""}`,
+      attr: {
+        type: "button",
+        "aria-label": this.immersiveMode ? "Exit focus mode" : "Focus mode"
+      }
+    });
+    this.attachTooltip(focusBtn, {
+      title: this.immersiveMode ? "Exit focus mode" : "Focus mode",
+      subtitle: "Hide tab bar & chrome"
+    });
+    const focusIco = focusBtn.createSpan({ cls: "pn-pop-act-ico" });
+    setIcon(focusIco, this.immersiveMode ? "minimize" : "maximize");
+    focusBtn.onclick = () => {
+      this.viewPopoverOpen = false;
+      this.toggleImmersiveMode();
     };
 
     const fitBtn = actionRow.createEl("button", {
@@ -1806,18 +1908,22 @@ export class PureNodeView extends TextFileView {
       const outlineBgRow = drawer.createDiv({ cls: "pn-pop-row" });
       outlineBgRow.createSpan({ cls: "pn-pop-label", text: "Outline Color" });
       const outlineBgControls = outlineBgRow.createDiv({ cls: "pn-color-row-ctrl" });
-      if (this.plugin.settings.outlineColor) {
+      const effectiveOutlineColor = this.getEffectiveOutlineColor();
+      if (effectiveOutlineColor || this.doc.outlineColor) {
         const outlineReset = outlineBgControls.createEl("button", {
           cls: "pn-link-btn",
           text: "Reset",
           attr: { type: "button", title: "Reset Outline sidebar to theme default" }
         });
         outlineReset.onclick = () => {
-          void (async () => {
-            this.plugin.settings.outlineColor = undefined;
-            await this.plugin.saveSettings();
-            this.renderAll();
-          })();
+          this.commitChange(() => {
+            if (this.plugin.settings.outlineColor && this.doc.outlineColor !== "default") {
+              this.doc.outlineColor = "default";
+            } else {
+              this.doc.outlineColor = undefined;
+            }
+          });
+          this.renderViewPopover();
         };
       }
       const outlineDot = outlineBgControls.createEl("label", {
@@ -1828,7 +1934,7 @@ export class PureNodeView extends TextFileView {
         ? "#1e1e1e"
         : "#f5f5f5";
       outlineDot.setCssStyles({
-        backgroundColor: this.plugin.settings.outlineColor || defaultOutlineHex
+        backgroundColor: effectiveOutlineColor || defaultOutlineHex
       });
       const outlinePicker = outlineDot.createEl("input", {
         cls: "pn-color-overlay-input",
@@ -1837,7 +1943,7 @@ export class PureNodeView extends TextFileView {
           "aria-label": "Pick Outline sidebar color"
         }
       });
-      const outlineSeed = this.plugin.settings.outlineColor || defaultOutlineHex;
+      const outlineSeed = effectiveOutlineColor || defaultOutlineHex;
       outlinePicker.value = /^#[0-9a-f]{6}$/i.test(outlineSeed) ? outlineSeed : "#f5f5f5";
       outlinePicker.oninput = () => {
         outlineDot.setCssStyles({ backgroundColor: outlinePicker.value });
@@ -1847,11 +1953,10 @@ export class PureNodeView extends TextFileView {
         this.outlineEl.toggleClass("is-outline-light", !isDarkOutline);
       };
       outlinePicker.onchange = () => {
-        void (async () => {
-          this.plugin.settings.outlineColor = outlinePicker.value;
-          await this.plugin.saveSettings();
-          this.renderAll();
-        })();
+        this.commitChange(() => {
+          this.doc.outlineColor = outlinePicker.value;
+        });
+        this.renderViewPopover();
       };
 
       drawer.createDiv({ cls: "pn-pop-divider" });
@@ -1879,14 +1984,13 @@ export class PureNodeView extends TextFileView {
         "grip",
         "Dots",
         "Show subtle canvas dot grid",
-        this.plugin.settings.showBackgroundDots,
+        this.isShowBackgroundDots(),
         () => {
-          void (async () => {
-            this.plugin.settings.showBackgroundDots = !this.plugin.settings.showBackgroundDots;
-            await this.plugin.saveSettings();
-            this.stageEl.toggleClass("pn-no-dots", !this.plugin.settings.showBackgroundDots);
-            this.renderViewPopover();
-          })();
+          const next = !this.isShowBackgroundDots();
+          this.commitChange(() => {
+            this.doc.showBackgroundDots = next;
+          });
+          this.renderViewPopover();
         }
       );
 
@@ -1894,13 +1998,13 @@ export class PureNodeView extends TextFileView {
         "hash",
         "Counts",
         "Show hidden child count badges on collapsed nodes",
-        this.plugin.settings.showBranchCounts !== false,
+        this.isShowBranchCounts(),
         () => {
-          void (async () => {
-            this.plugin.settings.showBranchCounts = this.plugin.settings.showBranchCounts === false;
-            await this.plugin.saveSettings();
-            this.renderAll();
-          })();
+          const next = !this.isShowBranchCounts();
+          this.commitChange(() => {
+            this.doc.showBranchCounts = next;
+          });
+          this.renderViewPopover();
         }
       );
 
@@ -1908,14 +2012,13 @@ export class PureNodeView extends TextFileView {
         "align-left",
         "Guides",
         "Show vertical indentation lines in the Outline sidebar",
-        Boolean(this.plugin.settings.showOutlineGuides),
+        this.isShowOutlineGuides(),
         () => {
-          void (async () => {
-            this.plugin.settings.showOutlineGuides = !this.plugin.settings.showOutlineGuides;
-            await this.plugin.saveSettings();
-            this.outlineEl.toggleClass("pn-hide-guides", !this.plugin.settings.showOutlineGuides);
-            this.renderViewPopover();
-          })();
+          const next = !this.isShowOutlineGuides();
+          this.commitChange(() => {
+            this.doc.showOutlineGuides = next;
+          });
+          this.renderViewPopover();
         }
       );
 
@@ -1923,13 +2026,13 @@ export class PureNodeView extends TextFileView {
         "check-circle-2",
         "Hide Done",
         "Hide checked tasks and branches where all tasks are complete",
-        Boolean(this.plugin.settings.hideCompletedTasks),
+        this.isHideCompletedTasks(),
         () => {
-          void (async () => {
-            this.plugin.settings.hideCompletedTasks = !this.plugin.settings.hideCompletedTasks;
-            await this.plugin.saveSettings();
-            this.renderAll();
-          })();
+          const next = !this.isHideCompletedTasks();
+          this.commitChange(() => {
+            this.doc.hideCompletedTasks = next;
+          });
+          this.renderViewPopover();
         }
       );
 
@@ -1951,7 +2054,7 @@ export class PureNodeView extends TextFileView {
         });
         b.onclick = () => {
           this.commitChange(() => {
-            this.doc.shadowLevel = val === "soft" ? undefined : val;
+            this.doc.shadowLevel = val;
             this.doc.flatStyle = undefined;
           });
           this.renderViewPopover();
@@ -1975,7 +2078,7 @@ export class PureNodeView extends TextFileView {
         });
         b.onclick = () => {
           this.commitChange(() => {
-            this.doc.borderWeight = val === "normal" ? undefined : val;
+            this.doc.borderWeight = val;
           });
           this.renderViewPopover();
         };
@@ -2092,18 +2195,16 @@ export class PureNodeView extends TextFileView {
 
     const touchTaskStats = this.getDescendantTaskStats(box.node);
     if (touchTaskStats.done > 0) {
-      const hidingDone = this.plugin.settings.hideCompletedTasks === true;
+      const hidingDone = this.isHideCompletedTasks();
       addBtn(
         hidingDone ? "eye" : "eye-off",
         "Done",
         hidingDone ? "Show Completed Tasks" : "Hide Completed Tasks",
         () => {
-          void (async () => {
-            this.plugin.settings.hideCompletedTasks = !hidingDone;
-            await this.plugin.saveSettings();
-            this.renderAll();
-            if (this.viewPopoverOpen) this.renderViewPopover();
-          })();
+          this.commitChange(() => {
+            this.doc.hideCompletedTasks = !hidingDone;
+          });
+          if (this.viewPopoverOpen) this.renderViewPopover();
         },
         hidingDone ? "is-active" : ""
       );
@@ -2817,19 +2918,17 @@ export class PureNodeView extends TextFileView {
 
       const appendTaskControl = (host: HTMLElement) => {
         if (taskStats.total > 0) {
-          const hidingDone = this.plugin.settings.hideCompletedTasks === true;
+          const hidingDone = this.isHideCompletedTasks();
           const allDone = taskStats.done === taskStats.total;
           const ringBtn = host.createEl("button", {
             cls: "pn-task-btn pn-task-progress-btn",
             attr: { type: "button" }
           });
           const toggleHideDone = () => {
-            void (async () => {
-              this.plugin.settings.hideCompletedTasks = !hidingDone;
-              await this.plugin.saveSettings();
-              this.renderAll();
-              if (this.viewPopoverOpen) this.renderViewPopover();
-            })();
+            this.commitChange(() => {
+              this.doc.hideCompletedTasks = !hidingDone;
+            });
+            if (this.viewPopoverOpen) this.renderViewPopover();
           };
           const toggleAllTasks = () => {
             this.commitChange(() => {
@@ -2869,12 +2968,7 @@ export class PureNodeView extends TextFileView {
               });
               return;
             }
-            void (async () => {
-              this.plugin.settings.hideCompletedTasks = !hidingDone;
-              await this.plugin.saveSettings();
-              this.renderAll();
-              if (this.viewPopoverOpen) this.renderViewPopover();
-            })();
+            toggleHideDone();
           };
         } else if (box.node.isTask) {
           const cbBtn = host.createEl("button", {
@@ -3115,7 +3209,7 @@ export class PureNodeView extends TextFileView {
       let splitHasRightFold = false;
 
       if (hasChildren && isRootSplit && !isRootFullyCollapsed) {
-        const hideCompleted = this.plugin.settings.hideCompletedTasks === true;
+        const hideCompleted = this.isHideCompletedTasks();
         const eligibleChildren = box.node.children.filter(
           (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false))
         );
@@ -3596,7 +3690,7 @@ export class PureNodeView extends TextFileView {
       });
     };
 
-    const hideCompleted = Boolean(this.plugin.settings.hideCompletedTasks);
+    const hideCompleted = this.isHideCompletedTasks();
     const outlineHiddenCache = new Map<string, boolean>();
     const outlineVisibleChildrenCache = new Map<string, MindNode[]>();
     const isOutlineHidden = (n: MindNode, isRoot: boolean): boolean => {
@@ -3778,19 +3872,17 @@ export class PureNodeView extends TextFileView {
       const outlineCheckFg = this.getAutoContrastTextColor(outlineRingColor);
 
       if (outlineTaskStats.total > 0) {
-        const hidingDone = this.plugin.settings.hideCompletedTasks === true;
+        const hidingDone = this.isHideCompletedTasks();
         const allDone = outlineTaskStats.done === outlineTaskStats.total;
         const ringBtn = row.createEl("button", {
           cls: "pn-task-btn pn-outline-task-btn",
           attr: { type: "button" }
         });
         const toggleOutlineHideDone = () => {
-          void (async () => {
-            this.plugin.settings.hideCompletedTasks = !hidingDone;
-            await this.plugin.saveSettings();
-            this.renderAll();
-            if (this.viewPopoverOpen) this.renderViewPopover();
-          })();
+          this.commitChange(() => {
+            this.doc.hideCompletedTasks = !hidingDone;
+          });
+          if (this.viewPopoverOpen) this.renderViewPopover();
         };
         const toggleOutlineAllTasks = () => {
           this.commitChange(() => {
@@ -3832,12 +3924,7 @@ export class PureNodeView extends TextFileView {
             });
             return;
           }
-          void (async () => {
-            this.plugin.settings.hideCompletedTasks = !hidingDone;
-            await this.plugin.saveSettings();
-            this.renderAll();
-            if (this.viewPopoverOpen) this.renderViewPopover();
-          })();
+          toggleOutlineHideDone();
         };
       } else if (node.isTask) {
         const cbBtn = row.createEl("button", {
@@ -4085,7 +4172,7 @@ export class PureNodeView extends TextFileView {
     if (idx < 0) return;
 
     this.editingOutlineNodeId = null;
-    const hideCompleted = Boolean(this.plugin.settings.hideCompletedTasks);
+    const hideCompleted = this.isHideCompletedTasks();
     const isVisibleSibling = (c: MindNode) =>
       !hideCompleted || !isNodeHiddenByCompletedFilter(c, false);
 
@@ -4403,9 +4490,9 @@ export class PureNodeView extends TextFileView {
       };
 
       const curPos: StickerPosition = primarySticker?.position ?? "above";
-      const posRow = stickerPanel.createDiv({ cls: "pn-pop-row" });
+      const posRow = stickerPanel.createDiv({ cls: "pn-pop-row is-stacked" });
       posRow.createSpan({ cls: "pn-pop-label", text: "Position" });
-      const posSeg = posRow.createDiv({ cls: "pn-depth-seg" });
+      const posSeg = posRow.createDiv({ cls: "pn-depth-seg is-full-grid" });
       for (const [val, label] of [
         ["above", "Top"],
         ["left", "Left"],
@@ -4459,17 +4546,21 @@ export class PureNodeView extends TextFileView {
 
       const trayActions = stickerPanel.createDiv({ cls: "pn-sticker-tray-actions" });
       const changeBtn = trayActions.createEl("button", {
-        cls: "pn-small-btn",
-        text: "Change Icon / Emoji…",
-        attr: { type: "button" }
+        cls: "pn-pop-footer-pill-btn",
+        attr: { type: "button", title: "Choose a Different Icon or Emoji" }
       });
+      const changeIco = changeBtn.createSpan({ cls: "pn-pop-act-ico" });
+      setIcon(changeIco, "palette");
+      changeBtn.createSpan({ text: "Change Icon" });
       changeBtn.onclick = () => openStickerIconModal(targets, fallbackBranch);
 
       const rmBtn = trayActions.createEl("button", {
-        cls: "pn-link-btn",
-        text: "Remove",
-        attr: { type: "button" }
+        cls: "pn-pop-footer-pill-btn is-danger",
+        attr: { type: "button", title: "Remove Icon from Node" }
       });
+      const rmIco = rmBtn.createSpan({ cls: "pn-pop-act-ico" });
+      setIcon(rmIco, "trash-2");
+      rmBtn.createSpan({ text: "Remove" });
       rmBtn.onclick = () => {
         this.stickerDropdownOpen = false;
         this.commitChange(() => {
@@ -4482,13 +4573,13 @@ export class PureNodeView extends TextFileView {
     }
 
     if (isMulti) {
-      const matchSizeRow = body.createDiv({ cls: "pn-pop-row" });
+      const matchSizeRow = body.createDiv({ cls: "pn-pop-row is-stacked" });
       matchSizeRow.createSpan({
         cls: "pn-pop-label",
         text: "Match Size",
         attr: { title: "Match dimensions of selected nodes only (children unchanged)" }
       });
-      const matchSizeSeg = matchSizeRow.createDiv({ cls: "pn-depth-seg" });
+      const matchSizeSeg = matchSizeRow.createDiv({ cls: "pn-depth-seg is-full-grid" });
       for (const [mode, label, tip] of [
         ["largest", "Largest", "Match largest selected node"],
         ["smallest", "Smallest", "Match smallest selected node"],
@@ -4726,9 +4817,9 @@ export class PureNodeView extends TextFileView {
       );
 
       // Branch Line Style
-      const lineRow = drawer.createDiv({ cls: "pn-pop-row" });
+      const lineRow = drawer.createDiv({ cls: "pn-pop-row is-stacked" });
       lineRow.createSpan({ cls: "pn-pop-label", text: "Branch Line" });
-      const seg = lineRow.createDiv({ cls: "pn-depth-seg" });
+      const seg = lineRow.createDiv({ cls: "pn-depth-seg is-full-grid is-3-col" });
       const curLine = !isMulti ? primaryNode.style.lineStyle ?? this.doc.defaultLineStyle : null;
       for (const [val, label] of [
         ["tapered", "Tapered"],
@@ -4765,9 +4856,9 @@ export class PureNodeView extends TextFileView {
         sw.onclick = onToggle;
       };
 
-      const borderRow = drawer.createDiv({ cls: "pn-pop-row" });
+      const borderRow = drawer.createDiv({ cls: "pn-pop-row is-stacked" });
       borderRow.createSpan({ cls: "pn-pop-label", text: "Border" });
-      const borderSeg = borderRow.createDiv({ cls: "pn-depth-seg" });
+      const borderSeg = borderRow.createDiv({ cls: "pn-depth-seg is-full-grid" });
       type NodeBorderChoice = "off" | BorderWeight;
       const resolveNodeBorderChoice = (n: MindNode): NodeBorderChoice =>
         n.style.hideBorder ? "off" : n.style.borderWeight ?? this.doc.borderWeight ?? "normal";
@@ -5835,8 +5926,8 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks),
-      this.plugin.settings.showBranchCounts !== false,
+      this.isHideCompletedTasks(),
+      this.isShowBranchCounts(),
       this.dragState.lockedRootY
     );
     this.boxes = layoutRes.boxes;
@@ -6148,8 +6239,8 @@ export class PureNodeView extends TextFileView {
       this.doc,
       theme,
       this.expandedOverrideIds,
-      Boolean(this.plugin.settings.hideCompletedTasks),
-      this.plugin.settings.showBranchCounts !== false
+      this.isHideCompletedTasks(),
+      this.isShowBranchCounts()
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -6431,15 +6522,13 @@ export class PureNodeView extends TextFileView {
       }
 
       if (hasCompletedInSelection) {
-        const showingCompleted = this.plugin.settings.hideCompletedTasks !== true;
+        const showingCompleted = !this.isHideCompletedTasks();
         addCheckRow("Completed Tasks", showingCompleted, () => {
-          void (async () => {
-            this.plugin.settings.hideCompletedTasks = showingCompleted;
-            await this.plugin.saveSettings();
-            this.renderAll();
-            if (this.viewPopoverOpen) this.renderViewPopover();
-            renderItems();
-          })();
+          this.commitChange(() => {
+            this.doc.hideCompletedTasks = showingCompleted;
+          });
+          if (this.viewPopoverOpen) this.renderViewPopover();
+          renderItems();
         });
       }
 
@@ -6708,23 +6797,21 @@ export class PureNodeView extends TextFileView {
 
     menu.addSeparator();
     const docHasCompletedTasks =
-      this.plugin.settings.hideCompletedTasks === true ||
+      this.isHideCompletedTasks() ||
       this.doc.roots.some(
         (r) => (r.isTask && r.taskChecked) || this.getDescendantTaskStats(r).done > 0
       );
     if (docHasCompletedTasks) {
-      const hidingCompleted = this.plugin.settings.hideCompletedTasks === true;
+      const hidingCompleted = this.isHideCompletedTasks();
       menu.addItem((item) =>
         item
           .setTitle(hidingCompleted ? "Show Completed Tasks" : "Hide Completed Tasks")
           .setIcon("check-circle-2")
           .onClick(() => {
-            void (async () => {
-              this.plugin.settings.hideCompletedTasks = !hidingCompleted;
-              await this.plugin.saveSettings();
-              this.renderAll();
-              if (this.viewPopoverOpen) this.renderViewPopover();
-            })();
+            this.commitChange(() => {
+              this.doc.hideCompletedTasks = !hidingCompleted;
+            });
+            if (this.viewPopoverOpen) this.renderViewPopover();
           })
       );
     }
@@ -7243,7 +7330,7 @@ export class PureNodeView extends TextFileView {
   }
 
   private findLastVisibleChild(parent: MindNode): MindNode | null {
-    const hideCompleted = this.plugin.settings.hideCompletedTasks === true;
+    const hideCompleted = this.isHideCompletedTasks();
     for (let i = parent.children.length - 1; i >= 0; i--) {
       const c = parent.children[i];
       if (c.hidden) continue;
@@ -7358,8 +7445,8 @@ export class PureNodeView extends TextFileView {
           this.doc,
           theme,
           this.expandedOverrideIds,
-          Boolean(this.plugin.settings.hideCompletedTasks),
-          this.plugin.settings.showBranchCounts !== false
+          this.isHideCompletedTasks(),
+          this.isShowBranchCounts()
         );
         const autoBox = tempLayout.boxMap.get(newNode.id);
         if (autoBox) {
@@ -7546,8 +7633,8 @@ export class PureNodeView extends TextFileView {
         this.doc,
         theme,
         this.expandedOverrideIds,
-        Boolean(this.plugin.settings.hideCompletedTasks),
-        this.plugin.settings.showBranchCounts !== false
+        this.isHideCompletedTasks(),
+        this.isShowBranchCounts()
       );
       this.boxes = layoutRes.boxes;
       this.boxMap = layoutRes.boxMap;
@@ -7698,7 +7785,7 @@ export class PureNodeView extends TextFileView {
     this.updatePopoverZoomText();
   }
 
-  private zoomToFit(maxZoom = 2.6): void {
+  private zoomToFit(maxZoom = 2.4): void {
     if (this.boxes.length === 0) return;
     const rect = this.stageEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -7708,17 +7795,21 @@ export class PureNodeView extends TextFileView {
     let minY = Infinity;
     let maxY = -Infinity;
     for (const b of this.boxes) {
-      minX = Math.min(minX, b.x - b.width / 2);
-      maxX = Math.max(maxX, b.x + b.width / 2);
+      const badgePad = b.hiddenCount > 0 ? 32 : 0;
+      const leftPad = b.side === "left" ? badgePad : 0;
+      const rightPad = b.side !== "left" ? badgePad : 0;
+      minX = Math.min(minX, b.x - b.width / 2 - leftPad);
+      maxX = Math.max(maxX, b.x + b.width / 2 + rightPad);
       minY = Math.min(minY, b.y - b.height / 2);
       maxY = Math.max(maxY, b.y + b.height / 2);
     }
 
     const contentW = Math.max(120, maxX - minX);
     const contentH = Math.max(120, maxY - minY);
-    const pad = 64;
-    const scaleX = (rect.width - pad * 2) / contentW;
-    const scaleY = (rect.height - pad * 2) / contentH;
+    const padX = 48;
+    const padY = 56;
+    const scaleX = Math.max(40, rect.width - padX * 2) / contentW;
+    const scaleY = Math.max(40, rect.height - padY * 2) / contentH;
     this.zoom = Math.min(maxZoom, Math.max(0.25, Math.min(scaleX, scaleY)));
 
     const centerX = (minX + maxX) / 2;

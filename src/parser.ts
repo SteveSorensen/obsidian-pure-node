@@ -362,6 +362,10 @@ export function parseMarkdownToDocument(
     theme: (visualData.theme as ThemeId) ?? settings.defaultTheme,
     defaultLineStyle: (visualData.defaultLineStyle as BranchLineStyle) ?? settings.defaultLineStyle,
     backgroundColor: visualData.backgroundColor,
+    outlineColor:
+      typeof visualData.outlineColor === "string" && visualData.outlineColor.trim()
+        ? visualData.outlineColor.trim()
+        : undefined,
     colorScheme:
       visualData.colorScheme === "light" || visualData.colorScheme === "dark"
         ? visualData.colorScheme
@@ -374,20 +378,37 @@ export function parseMarkdownToDocument(
         ? visualData.shadowLevel
         : visualData.flatStyle
           ? "off"
-          : undefined,
+          : settings.defaultShadow || "soft",
     borderWeight:
       visualData.borderWeight === "thin" ||
       visualData.borderWeight === "normal" ||
       visualData.borderWeight === "bold"
         ? visualData.borderWeight
-        : undefined,
+        : settings.defaultBorderWeight || "normal",
     fontFamily:
+      visualData.fontFamily === "default" ||
       visualData.fontFamily === "rounded" ||
       visualData.fontFamily === "serif" ||
       visualData.fontFamily === "geometric" ||
       visualData.fontFamily === "chalk" ||
       visualData.fontFamily === "mono"
         ? visualData.fontFamily
+        : settings.defaultFont || "default",
+    showBackgroundDots:
+      typeof visualData.showBackgroundDots === "boolean"
+        ? visualData.showBackgroundDots
+        : undefined,
+    showBranchCounts:
+      typeof visualData.showBranchCounts === "boolean"
+        ? visualData.showBranchCounts
+        : undefined,
+    showOutlineGuides:
+      typeof visualData.showOutlineGuides === "boolean"
+        ? visualData.showOutlineGuides
+        : undefined,
+    hideCompletedTasks:
+      typeof visualData.hideCompletedTasks === "boolean"
+        ? visualData.hideCompletedTasks
         : undefined,
     maxDepth:
       typeof visualData.maxDepth === "number" && visualData.maxDepth > 0
@@ -548,17 +569,26 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     theme: doc.theme,
     defaultLineStyle: doc.defaultLineStyle,
     ...(doc.backgroundColor ? { backgroundColor: doc.backgroundColor } : {}),
+    ...(doc.outlineColor ? { outlineColor: doc.outlineColor } : {}),
     ...(doc.colorScheme && doc.colorScheme !== "auto" ? { colorScheme: doc.colorScheme } : {}),
-    ...(doc.shadowLevel && doc.shadowLevel !== "soft"
+    ...(doc.shadowLevel
       ? { shadowLevel: doc.shadowLevel }
       : doc.flatStyle
         ? { shadowLevel: "off" }
         : {}),
-    ...(doc.borderWeight && doc.borderWeight !== "normal"
-      ? { borderWeight: doc.borderWeight }
+    ...(doc.borderWeight ? { borderWeight: doc.borderWeight } : {}),
+    ...(doc.fontFamily ? { fontFamily: doc.fontFamily } : {}),
+    ...(typeof doc.showBackgroundDots === "boolean"
+      ? { showBackgroundDots: doc.showBackgroundDots }
       : {}),
-    ...(doc.fontFamily && doc.fontFamily !== "default"
-      ? { fontFamily: doc.fontFamily }
+    ...(typeof doc.showBranchCounts === "boolean"
+      ? { showBranchCounts: doc.showBranchCounts }
+      : {}),
+    ...(typeof doc.showOutlineGuides === "boolean"
+      ? { showOutlineGuides: doc.showOutlineGuides }
+      : {}),
+    ...(typeof doc.hideCompletedTasks === "boolean"
+      ? { hideCompletedTasks: doc.hideCompletedTasks }
       : {}),
     ...(doc.maxDepth && doc.maxDepth > 0 ? { maxDepth: doc.maxDepth } : {})
   };

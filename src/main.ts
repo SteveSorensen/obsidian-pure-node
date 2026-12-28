@@ -26,6 +26,18 @@ export default class PureNodePlugin extends Plugin {
       await this.createNewMindMap();
     });
 
+    // Command: Toggle Immersive Focus Mode
+    this.addCommand({
+      id: "toggle-focus-mode",
+      name: "Toggle immersive focus mode",
+      callback: () => {
+        const pureView = this.app.workspace.getActiveViewOfType(PureNodeView);
+        if (pureView) {
+          pureView.toggleImmersiveMode();
+        }
+      }
+    });
+
     // Command: Toggle between Mind Map view and Markdown view
     this.addCommand({
       id: "toggle-mindmap-view",
@@ -155,6 +167,9 @@ export default class PureNodePlugin extends Plugin {
     // Auto-open files with pure-node: true or inside the configured Mind Maps folder
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
+        if (!leaf || !(leaf.view instanceof PureNodeView)) {
+          document.body.removeClass("pn-immersive-mode");
+        }
         this.maybeStandardizePreviousMarkdownFile(leaf);
         this.attachMarkdownHeaderButtons();
         if (!leaf) return;
@@ -190,6 +205,7 @@ export default class PureNodePlugin extends Plugin {
   }
 
   public onunload(): void {
+    document.body.removeClass("pn-immersive-mode");
     for (const timer of this.pendingStandardizeTimers.values()) {
       window.clearTimeout(timer);
     }
@@ -332,35 +348,27 @@ export default class PureNodePlugin extends Plugin {
     });
   }
 
-  private async createNewMindMap(): Promise<void> {
+  public async createNewMindMap(): Promise<void> {
     const activeFile = this.app.workspace.getActiveFile();
     const configuredFolder = normalizeFolderPath(this.settings.mindMapsFolder);
     const folder = configuredFolder || activeFile?.parent?.path || "";
     if (configuredFolder && !this.app.vault.getAbstractFileByPath(configuredFolder)) {
       await this.app.vault.createFolder(configuredFolder);
     }
-    const baseName = "Untitled Mind Map";
-    let candidate = folder ? `${folder}/${baseName}.md` : `${baseName}.md`;
+    const baseName = "Untitled";
+    let title = baseName;
+    let candidate = folder ? `${folder}/${title}.md` : `${title}.md`;
     let idx = 2;
     while (this.app.vault.getAbstractFileByPath(candidate)) {
-      candidate = folder ? `${folder}/${baseName} ${idx++}.md` : `${baseName} ${idx++}.md`;
+      title = `${baseName} ${idx++}`;
+      candidate = folder ? `${folder}/${title}.md` : `${title}.md`;
     }
 
     const initialContent = [
       "---",
       "pure-node: true",
       "---",
-      "# **Central Idea**",
-      "",
-      "## **Main Branch 1**",
-      "",
-      "- Sub-idea A",
-      "- Sub-idea B",
-      "",
-      "## **Main Branch 2**",
-      "",
-      "- [ ] First action item",
-      "- Sub-idea C",
+      `# ${title}`,
       ""
     ].join("\n");
 

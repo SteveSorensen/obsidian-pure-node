@@ -139,6 +139,8 @@ export interface MindMapDocument {
   theme: ThemeId;
   defaultLineStyle: BranchLineStyle;
   backgroundColor?: string;
+  /** Optional per-map Outline sidebar background color */
+  outlineColor?: string;
   /** Optional canvas light/dark override ("auto" follows Obsidian) */
   colorScheme?: MapColorScheme;
   /** When true, renders flat vector shapes without drop shadows (legacy alias for shadowLevel: "off") */
@@ -149,6 +151,14 @@ export interface MindMapDocument {
   borderWeight?: BorderWeight;
   /** Optional per-map canvas font preset ("default" follows Obsidian interface font) */
   fontFamily?: MapFontId;
+  /** Optional per-map canvas dot grid visibility */
+  showBackgroundDots?: boolean;
+  /** Optional per-map collapsed branch count badge visibility */
+  showBranchCounts?: boolean;
+  /** Optional per-map Outline indentation guides visibility */
+  showOutlineGuides?: boolean;
+  /** Optional per-map hide completed tasks toggle */
+  hideCompletedTasks?: boolean;
   /** Optional view-only depth limit (1 = root only, 2 = 2 levels, undefined/0 = all levels) */
   maxDepth?: number;
   connections: NodeConnection[];
@@ -185,11 +195,16 @@ export interface SerializedVisualData {
   theme?: ThemeId;
   defaultLineStyle?: BranchLineStyle;
   backgroundColor?: string;
+  outlineColor?: string;
   colorScheme?: MapColorScheme;
   flatStyle?: boolean;
   shadowLevel?: MapShadowLevel;
   borderWeight?: BorderWeight;
   fontFamily?: MapFontId;
+  showBackgroundDots?: boolean;
+  showBranchCounts?: boolean;
+  showOutlineGuides?: boolean;
+  hideCompletedTasks?: boolean;
   maxDepth?: number;
   nodes?: Record<string, NodeVisualMeta>;
   connections?: NodeConnection[];
@@ -217,8 +232,11 @@ export interface LayoutNodeBox {
 export interface PureNodeSettings {
   defaultLayout: LayoutMode;
   defaultTheme: ThemeId;
+  defaultFont: MapFontId;
   defaultShape: NodeShape;
   defaultLineStyle: BranchLineStyle;
+  defaultShadow: MapShadowLevel;
+  defaultBorderWeight: BorderWeight;
   showBackgroundDots: boolean;
   showBranchCounts: boolean;
   showOutlineGuides: boolean;
@@ -242,8 +260,11 @@ export interface PureNodeSettings {
 export const DEFAULT_SETTINGS: PureNodeSettings = {
   defaultLayout: "mindmap",
   defaultTheme: "classic",
+  defaultFont: "default",
   defaultShape: "rounded",
   defaultLineStyle: "tapered",
+  defaultShadow: "soft",
+  defaultBorderWeight: "normal",
   showBackgroundDots: true,
   showBranchCounts: true,
   showOutlineGuides: false,
