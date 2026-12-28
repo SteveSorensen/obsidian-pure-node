@@ -1771,19 +1771,21 @@ export class PureNodeView extends TextFileView {
           this.renderViewPopover();
         };
       }
-      const bgDot = bgControls.createEl("button", {
+      const bgDot = bgControls.createEl("label", {
         cls: "pn-color-dot-btn",
-        attr: { type: "button", title: "Pick canvas background color" }
+        attr: { title: "Pick canvas background color" }
       });
       bgDot.setCssStyles({ backgroundColor: this.doc.backgroundColor || activeTheme.canvasBg });
-      const customPicker = bgControls.createEl("input", {
-        type: "color",
-        cls: "pn-hidden-color-input"
+      const customPicker = bgDot.createEl("input", {
+        cls: "pn-color-overlay-input",
+        attr: {
+          type: "color",
+          "aria-label": "Pick canvas background color"
+        }
       });
       customPicker.value = /^#[0-9a-f]{6}$/i.test(this.doc.backgroundColor || activeTheme.canvasBg)
         ? this.doc.backgroundColor || activeTheme.canvasBg
         : "#ffffff";
-      bgDot.onclick = () => customPicker.click();
       customPicker.oninput = () => {
         bgDot.setCssStyles({ backgroundColor: customPicker.value });
         this.doc.backgroundColor = customPicker.value;
@@ -1819,9 +1821,9 @@ export class PureNodeView extends TextFileView {
           })();
         };
       }
-      const outlineDot = outlineBgControls.createEl("button", {
+      const outlineDot = outlineBgControls.createEl("label", {
         cls: "pn-color-dot-btn",
-        attr: { type: "button", title: "Pick Outline sidebar color" }
+        attr: { title: "Pick Outline sidebar color" }
       });
       const defaultOutlineHex = document.body.classList.contains("theme-dark")
         ? "#1e1e1e"
@@ -1829,13 +1831,15 @@ export class PureNodeView extends TextFileView {
       outlineDot.setCssStyles({
         backgroundColor: this.plugin.settings.outlineColor || defaultOutlineHex
       });
-      const outlinePicker = outlineBgControls.createEl("input", {
-        type: "color",
-        cls: "pn-hidden-color-input"
+      const outlinePicker = outlineDot.createEl("input", {
+        cls: "pn-color-overlay-input",
+        attr: {
+          type: "color",
+          "aria-label": "Pick Outline sidebar color"
+        }
       });
       const outlineSeed = this.plugin.settings.outlineColor || defaultOutlineHex;
       outlinePicker.value = /^#[0-9a-f]{6}$/i.test(outlineSeed) ? outlineSeed : "#f5f5f5";
-      outlineDot.onclick = () => outlinePicker.click();
       outlinePicker.oninput = () => {
         outlineDot.setCssStyles({ backgroundColor: outlinePicker.value });
         this.outlineEl.setCssProps({ "--pn-surface-sidebar": outlinePicker.value });
@@ -4240,18 +4244,20 @@ export class PureNodeView extends TextFileView {
         });
         reset.onclick = () => onChange(undefined);
       }
-      const dot = ctrls.createEl("button", {
+      const dot = ctrls.createEl("label", {
         cls: `pn-color-dot-btn ${currentColor ? "" : "is-auto"}`,
-        attr: { type: "button", title: `Change ${label}` }
+        attr: { title: `Change ${label}` }
       });
       dot.setCssStyles({ backgroundColor: currentColor || displayFallback });
-      const picker = ctrls.createEl("input", {
-        type: "color",
-        cls: "pn-hidden-color-input"
+      const picker = dot.createEl("input", {
+        cls: "pn-color-overlay-input",
+        attr: {
+          type: "color",
+          "aria-label": `Change ${label}`
+        }
       });
       const seed = currentColor || pickerInitial;
       picker.value = /^#[0-9a-f]{6}$/i.test(seed) ? seed : "#246fe0";
-      dot.onclick = () => picker.click();
       picker.onchange = () => onChange(picker.value);
     };
 
@@ -4547,20 +4553,22 @@ export class PureNodeView extends TextFileView {
           : primaryIsRoot
             ? activeTheme.rootFill
             : fallbackBranch;
-    const fillDot = fillCtrls.createEl("button", {
+    const fillDot = fillCtrls.createEl("label", {
       cls: `pn-color-dot-btn ${activeFillMode === "none" ? "is-auto" : ""}`,
-      attr: { type: "button", title: "Pick custom fill color" }
+      attr: { title: "Pick custom fill color" }
     });
     fillDot.setCssStyles({ backgroundColor: effectiveFillDotColor });
-    const fillPicker = fillCtrls.createEl("input", {
-      type: "color",
-      cls: "pn-hidden-color-input"
+    const fillPicker = fillDot.createEl("input", {
+      cls: "pn-color-overlay-input",
+      attr: {
+        type: "color",
+        "aria-label": "Pick custom fill color"
+      }
     });
     const fillSeed =
       (!isMulti && primaryNode.style.fillColor) ||
       (primaryIsRoot ? activeTheme.rootFill : fallbackBranch);
     fillPicker.value = /^#[0-9a-f]{6}$/i.test(fillSeed) ? fillSeed : "#246fe0";
-    fillDot.onclick = () => fillPicker.click();
     fillPicker.onchange = () => {
       const picked = fillPicker.value;
       this.commitChange(() => {
