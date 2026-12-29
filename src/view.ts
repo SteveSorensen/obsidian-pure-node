@@ -117,6 +117,14 @@ export class PureNodeView extends TextFileView {
   private viewPopoverTab: "map" | "node" = "map";
   private expandedOverrideIds = new Set<string>();
   private connectSourceId: string | null = null;
+  private static readonly COMPLETING_HOLD_MS = 650;
+  private static readonly COMPLETING_FADE_MS = 350;
+  private completingNodeIds = new Set<string>();
+  private fadingNodeIds = new Set<string>();
+  private completingTimers = new Map<
+    string,
+    { holdTimer: number | null; fadeTimer: number | null }
+  >();
 
   // Layout cache
   private boxes: LayoutNodeBox[] = [];
@@ -143,6 +151,7 @@ export class PureNodeView extends TextFileView {
   private aiRunning: { seq: number; label: string } | null = null;
   private aiRequestSeq = 0;
   private bannerEl!: HTMLDivElement;
+  private pureTasksActionEl: HTMLElement | null = null;
 
   // Drag state
   private dragState:
@@ -281,6 +290,7 @@ export class PureNodeView extends TextFileView {
     if (this.isSavingInternally && !clear) return;
     this.isDirty = false;
     if (clear) {
+      this.clearAllCompletingFades();
       this.history.clear();
       this.hasFittedOnce = false;
       this.selectedNodeId = null;
@@ -312,6 +322,7 @@ export class PureNodeView extends TextFileView {
       this.selectOnly(this.doc.roots[0].id);
     }
     this.renderAll();
+    this.updatePureTasksHeaderState();
     if (!this.hasFittedOnce) {
       window.requestAnimationFrame(() => {
         this.zoomToFit(1.25);
@@ -321,6 +332,7 @@ export class PureNodeView extends TextFileView {
   }
 
   public clear(): void {
+    this.clearAllCompletingFades();
     this.history.clear();
     this.selectedNodeId = null;
     this.selectedNodeIds.clear();
@@ -355,18 +367,26 @@ export class PureNodeView extends TextFileView {
       pluginsApi?.enabledPlugins?.has("pure-tasks") || pluginsApi?.getPlugin?.("pure-tasks")
     );
     if (hasPureTasks) {
-      this.addAction("check-circle-2", "Open in Pure Tasks", (evt) => {
+      this.pureTasksActionEl = this.addAction("check-circle-2", "Add to Pure Tasks", (evt) => {
         void (async () => {
           if (!this.file) return;
           await this.flushSave();
           const ptPlugin = pluginsApi?.getPlugin?.("pure-tasks") as
-            | { handleOpenFileInPureTasks?: (file: TFile, evt?: MouseEvent) => Promise<void> }
+            | {
+                handleOpenFileInPureTasks?: (
+                  file: TFile,
+                  evt?: MouseEvent,
+                  opts?: { inPlace?: boolean }
+                ) => Promise<void>;
+              }
             | undefined;
           if (ptPlugin?.handleOpenFileInPureTasks) {
-            await ptPlugin.handleOpenFileInPureTasks(this.file, evt);
+            await ptPlugin.handleOpenFileInPureTasks(this.file, evt, { inPlace: true });
+            this.updatePureTasksHeaderState();
           }
         })();
       });
+      this.pureTasksActionEl.addClass("pn-pt-header-action");
     }
 
     // Header action to switch to Markdown view
@@ -462,6 +482,7 @@ export class PureNodeView extends TextFileView {
   }
 
   public async onClose(): Promise<void> {
+    this.clearAllCompletingFades();
     this.setImmersiveMode(false);
     this.closeDisplayPopover();
     this.hideTooltip();
@@ -779,6 +800,163 @@ export class PureNodeView extends TextFileView {
     return this.doc?.hideCompletedTasks ?? Boolean(this.plugin.settings.hideCompletedTasks);
   }
 
+  private isHideCompletedTasksForRoot(root: MindNode | null | undefined): boolean {
+    if (root && typeof root.hideCompletedTasks === "boolean") {
+      return root.hideCompletedTasks;
+    }
+    return this.isHideCompletedTasks();
+  }
+
+  private isHideCompletedTasksForNode(nodeId: string): boolean {
+    const found = this.findNodeAndParent(nodeId);
+    return this.isHideCompletedTasksForRoot(found?.root);
+  }
+
+  private isNodeVisuallyFading(node: MindNode, isRoot: boolean): boolean {
+    if (isRoot || this.fadingNodeIds.size === 0) return false;
+    if (this.fadingNodeIds.has(node.id)) return true;
+    if (node.isTask || node.children.length === 0) return false;
+    if (!isNodeHiddenByCompletedFilter(node, false)) return false;
+    let hasFadingDesc = false;
+    let hasHoldingDesc = false;
+    const walk = (n: MindNode) => {
+      if (this.fadingNodeIds.has(n.id)) hasFadingDesc = true;
+      else if (this.completingNodeIds.has(n.id)) hasHoldingDesc = true;
+      for (const c of n.children) walk(c);
+    };
+    walk(node);
+    return hasFadingDesc && !hasHoldingDesc;
+  }
+
+  private applyFadeClassToNodeElements(nodeId: string): void {
+    const escaped = CSS.escape(nodeId);
+    const htmlNode = this.htmlLayerEl?.querySelector(`.pn-node[data-node-id="${escaped}"]`);
+    htmlNode?.addClass("is-completing-fade");
+    const svgGroup = this.svgEl?.querySelector(
+      `g.pn-node-shape-group[data-node-id="${escaped}"]`
+    );
+    svgGroup?.classList.add("is-completing-fade");
+    const branchPaths = this.svgEl?.querySelectorAll(
+      `path.pn-branch-path[data-child-id="${escaped}"]`
+    );
+    branchPaths?.forEach((p) => p.classList.add("is-completing-fade"));
+    const edgeLabels = this.htmlLayerEl?.querySelectorAll(
+      `.pn-edge-label[data-child-id="${escaped}"]`
+    );
+    edgeLabels?.forEach((lbl) => lbl.addClass("is-completing-fade"));
+    const outlineRow = this.outlineEl?.querySelector(
+      `.pn-outline-item[data-node-id="${escaped}"]`
+    );
+    outlineRow?.addClass("is-completing-fade");
+  }
+
+  private cancelCompletingFade(nodeId: string): void {
+    const entry = this.completingTimers.get(nodeId);
+    if (entry) {
+      if (entry.holdTimer !== null) window.clearTimeout(entry.holdTimer);
+      if (entry.fadeTimer !== null) window.clearTimeout(entry.fadeTimer);
+      this.completingTimers.delete(nodeId);
+    }
+    this.completingNodeIds.delete(nodeId);
+    this.fadingNodeIds.delete(nodeId);
+  }
+
+  private clearAllCompletingFades(): void {
+    for (const entry of this.completingTimers.values()) {
+      if (entry.holdTimer !== null) window.clearTimeout(entry.holdTimer);
+      if (entry.fadeTimer !== null) window.clearTimeout(entry.fadeTimer);
+    }
+    this.completingTimers.clear();
+    this.completingNodeIds.clear();
+    this.fadingNodeIds.clear();
+  }
+
+  private scheduleCompletedNodeFade(nodeIds: string[]): void {
+    if (nodeIds.length === 0) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const holdMs = reducedMotion ? 250 : PureNodeView.COMPLETING_HOLD_MS;
+    const fadeMs = reducedMotion ? 0 : PureNodeView.COMPLETING_FADE_MS;
+
+    for (const id of nodeIds) {
+      const existing = this.completingTimers.get(id);
+      if (existing) {
+        if (existing.holdTimer !== null) window.clearTimeout(existing.holdTimer);
+        if (existing.fadeTimer !== null) window.clearTimeout(existing.fadeTimer);
+      }
+      const entry: { holdTimer: number | null; fadeTimer: number | null } = {
+        holdTimer: null,
+        fadeTimer: null
+      };
+      this.completingTimers.set(id, entry);
+
+      entry.holdTimer = window.setTimeout(() => {
+        entry.holdTimer = null;
+        if (!this.completingNodeIds.has(id)) return;
+        this.fadingNodeIds.add(id);
+        this.applyFadeClassToNodeElements(id);
+
+        // Also fade any non-root ancestor containers whose children are now all done/fading
+        let curId: string | null = id;
+        while (curId) {
+          const found = this.findNodeAndParent(curId);
+          const parent = found?.parent;
+          if (!parent || parent.id === found?.root.id) break;
+          if (this.isNodeVisuallyFading(parent, false)) {
+            this.applyFadeClassToNodeElements(parent.id);
+          }
+          curId = parent.id;
+        }
+
+        const finishHide = () => {
+          entry.fadeTimer = null;
+          this.completingTimers.delete(id);
+          this.completingNodeIds.delete(id);
+          this.fadingNodeIds.delete(id);
+          if (this.selectedNodeIds.has(id)) {
+            this.selectedNodeIds.delete(id);
+            if (this.selectedNodeId === id) {
+              this.selectedNodeId =
+                this.selectedNodeIds.size > 0
+                  ? Array.from(this.selectedNodeIds)[0]
+                  : null;
+            }
+          }
+          this.renderAll();
+        };
+
+        if (fadeMs <= 0) {
+          finishHide();
+        } else {
+          entry.fadeTimer = window.setTimeout(finishHide, fadeMs);
+        }
+      }, holdMs);
+    }
+  }
+
+  private toggleTaskChecked(node: MindNode): void {
+    const nextChecked = !node.taskChecked;
+    const found = this.findNodeAndParent(node.id);
+    const hideCompleted = this.isHideCompletedTasksForRoot(found?.root);
+
+    if (nextChecked && hideCompleted) {
+      this.cancelCompletingFade(node.id);
+      this.completingNodeIds.add(node.id);
+      this.commitChange(() => {
+        node.taskChecked = true;
+      });
+      this.notifyPureTasksCompletions([{ title: node.text, completed: true }]);
+      this.scheduleCompletedNodeFade([node.id]);
+    } else {
+      this.cancelCompletingFade(node.id);
+      this.commitChange(() => {
+        node.taskChecked = nextChecked;
+      });
+      this.notifyPureTasksCompletions([{ title: node.text, completed: nextChecked }]);
+    }
+  }
+
   private getEffectiveOutlineColor(): string | undefined {
     if (this.doc?.outlineColor === "default") return undefined;
     return this.doc?.outlineColor || this.plugin.settings.outlineColor || undefined;
@@ -1020,9 +1198,9 @@ export class PureNodeView extends TextFileView {
   }
 
   private toggleRootSideFold(root: MindNode, targetSide: "left" | "right"): void {
-    const hideCompleted = this.isHideCompletedTasks();
+    const hideCompleted = this.isHideCompletedTasksForRoot(root);
     const eligible = root.children.filter(
-      (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false))
+      (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false, this.completingNodeIds))
     );
     const sideAssignments = new Map<string, "left" | "right">();
     eligible.forEach((child, idx) => {
@@ -1176,7 +1354,9 @@ export class PureNodeView extends TextFileView {
       theme,
       this.expandedOverrideIds,
       this.isHideCompletedTasks(),
-      this.isShowBranchCounts()
+      this.isShowBranchCounts(),
+      undefined,
+      this.completingNodeIds
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -2074,6 +2254,9 @@ export class PureNodeView extends TextFileView {
           const next = !this.isHideCompletedTasks();
           this.commitChange(() => {
             this.doc.hideCompletedTasks = next;
+            for (const r of this.doc.roots) {
+              r.hideCompletedTasks = undefined;
+            }
           });
           this.renderViewPopover();
         }
@@ -2238,14 +2421,15 @@ export class PureNodeView extends TextFileView {
 
     const touchTaskStats = this.getDescendantTaskStats(box.node);
     if (touchTaskStats.done > 0) {
-      const hidingDone = this.isHideCompletedTasks();
+      const ownerRoot = this.findNodeAndParent(box.node.id)?.root ?? box.node;
+      const hidingDone = this.isHideCompletedTasksForRoot(ownerRoot);
       addBtn(
         hidingDone ? "eye" : "eye-off",
         "Done",
         hidingDone ? "Show Completed Tasks" : "Hide Completed Tasks",
         () => {
           this.commitChange(() => {
-            this.doc.hideCompletedTasks = !hidingDone;
+            ownerRoot.hideCompletedTasks = !hidingDone;
           });
           if (this.viewPopoverOpen) this.renderViewPopover();
         },
@@ -2394,16 +2578,34 @@ export class PureNodeView extends TextFileView {
       return h * 0.48;
     };
 
-    const appendEdgeLabel = (label: string, lx: number, ly: number, color: string, dimmed: boolean) => {
+    const appendEdgeLabel = (
+      label: string,
+      lx: number,
+      ly: number,
+      color: string,
+      dimmed: boolean,
+      childId?: string,
+      fading = false
+    ) => {
       const lblEl = this.htmlLayerEl.createDiv({
-        cls: `pn-edge-label ${dimmed ? "is-dimmed" : ""}`,
+        cls: `pn-edge-label ${dimmed ? "is-dimmed" : ""} ${fading ? "is-completing-fade" : ""}`,
         text: label
       });
+      if (childId) {
+        lblEl.dataset.childId = childId;
+      }
       lblEl.setCssProps({
         left: `${lx}px`,
         top: `${ly}px`,
         "--pn-edge-label-color": color
       });
+    };
+
+    const tagBranchPath = (pathEl: SVGPathElement, box: LayoutNodeBox) => {
+      const fading = this.isNodeVisuallyFading(box.node, box.depth === 0);
+      pathEl.setAttribute("data-child-id", box.node.id);
+      pathEl.setAttribute("class", `pn-branch-path ${fading ? "is-completing-fade" : ""}`);
+      return fading;
     };
 
     // 1. Render branches from parent to child
@@ -2517,6 +2719,7 @@ export class PureNodeView extends TextFileView {
             subEl.setAttribute("stroke-dasharray", "5 4");
           }
           if (isDimmed) subEl.setAttribute("opacity", "0.16");
+          const subFading = tagBranchPath(subEl, box);
           branchesGroup.appendChild(subEl);
 
           if (box.node.edgeLabel) {
@@ -2525,7 +2728,9 @@ export class PureNodeView extends TextFileView {
               (subRightX + ribXAtY) / 2,
               box.y - 10,
               box.color,
-              isDimmed
+              isDimmed,
+              box.node.id,
+              subFading
             );
           }
         }
@@ -2560,10 +2765,19 @@ export class PureNodeView extends TextFileView {
             pathEl.setAttribute("stroke-dasharray", "6 5");
           }
           if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+          const logicFading = tagBranchPath(pathEl, box);
           branchesGroup.appendChild(pathEl);
 
           if (box.node.edgeLabel) {
-            appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+            appendEdgeLabel(
+              box.node.edgeLabel,
+              ortho.labelX,
+              ortho.labelY,
+              box.color,
+              isDimmed,
+              box.node.id,
+              logicFading
+            );
           }
           continue;
         }
@@ -2591,10 +2805,19 @@ export class PureNodeView extends TextFileView {
             pathEl.setAttribute("marker-end", `url(#${arrowId})`);
           }
           if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+          const orgFading = tagBranchPath(pathEl, box);
           branchesGroup.appendChild(pathEl);
 
           if (box.node.edgeLabel) {
-            appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+            appendEdgeLabel(
+              box.node.edgeLabel,
+              ortho.labelX,
+              ortho.labelY,
+              box.color,
+              isDimmed,
+              box.node.id,
+              orgFading
+            );
           }
           continue;
         }
@@ -2614,9 +2837,18 @@ export class PureNodeView extends TextFileView {
             pathEl.setAttribute("stroke-linecap", "round");
             pathEl.setAttribute("stroke-linejoin", "round");
             if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+            const colFading = tagBranchPath(pathEl, box);
             branchesGroup.appendChild(pathEl);
             if (box.node.edgeLabel) {
-              appendEdgeLabel(box.node.edgeLabel, ortho.labelX, ortho.labelY, box.color, isDimmed);
+              appendEdgeLabel(
+                box.node.edgeLabel,
+                ortho.labelX,
+                ortho.labelY,
+                box.color,
+                isDimmed,
+                box.node.id,
+                colFading
+              );
             }
           } else {
             // Crisp left-edge L-connector inside each column
@@ -2640,9 +2872,18 @@ export class PureNodeView extends TextFileView {
             pathEl.setAttribute("stroke-linejoin", "round");
             if (lineStyle === "dashed") pathEl.setAttribute("stroke-dasharray", "5 4");
             if (isDimmed) pathEl.setAttribute("opacity", "0.16");
+            const colSubFading = tagBranchPath(pathEl, box);
             branchesGroup.appendChild(pathEl);
             if (box.node.edgeLabel) {
-              appendEdgeLabel(box.node.edgeLabel, stemX + 4, box.y - 10, box.color, isDimmed);
+              appendEdgeLabel(
+                box.node.edgeLabel,
+                stemX + 4,
+                box.y - 10,
+                box.color,
+                isDimmed,
+                box.node.id,
+                colSubFading
+              );
             }
           }
           continue;
@@ -2724,10 +2965,19 @@ export class PureNodeView extends TextFileView {
         if (isDimmed) {
           pathEl.setAttribute("opacity", "0.16");
         }
+        const branchFading = tagBranchPath(pathEl, box);
         branchesGroup.appendChild(pathEl);
 
         if (box.node.edgeLabel) {
-          appendEdgeLabel(box.node.edgeLabel, (x1 + x2) / 2, (y1 + y2) / 2, box.color, isDimmed);
+          appendEdgeLabel(
+            box.node.edgeLabel,
+            (x1 + x2) / 2,
+            (y1 + y2) / 2,
+            box.color,
+            isDimmed,
+            box.node.id,
+            branchFading
+          );
         }
       }
     }
@@ -2826,9 +3076,14 @@ export class PureNodeView extends TextFileView {
       const textColor = box.node.style.textColor || autoTextColor;
 
       // SVG Shape
+      const isFadingOut = this.isNodeVisuallyFading(box.node, isRoot);
       const g = document.createElementNS(SVG_NS, "g");
       g.setAttribute("transform", `translate(${box.x}, ${box.y})`);
       g.setAttribute("data-node-id", box.node.id);
+      g.setAttribute(
+        "class",
+        `pn-node-shape-group ${isFadingOut ? "is-completing-fade" : ""}`
+      );
       if (isDimmed) g.setAttribute("opacity", "0.2");
 
       const shapeD = buildNodeShapePath(shape, box.width, box.height);
@@ -2918,9 +3173,9 @@ export class PureNodeView extends TextFileView {
       const nodeEl = this.htmlLayerEl.createDiv({
         cls: `pn-node ${isRoot ? "is-root" : ""} ${isSelected ? "is-selected" : ""} ${
           isDimmed ? "is-dimmed" : ""
-        } ${shape === "star" ? "is-shape-star" : ""} ${isFilledNode ? "is-filled" : ""} ${
-          isDarkFill ? "is-dark-fill" : ""
-        }`
+        } ${isFadingOut ? "is-completing-fade" : ""} ${shape === "star" ? "is-shape-star" : ""} ${
+          isFilledNode ? "is-filled" : ""
+        } ${isDarkFill ? "is-dark-fill" : ""}`
       });
       nodeEl.dataset.nodeId = box.node.id;
       nodeEl.style.left = `${box.x - box.width / 2}px`;
@@ -2961,7 +3216,8 @@ export class PureNodeView extends TextFileView {
 
       const appendTaskControl = (host: HTMLElement) => {
         if (taskStats.total > 0) {
-          const hidingDone = this.isHideCompletedTasks();
+          const ownerRoot = this.findNodeAndParent(box.node.id)?.root ?? box.node;
+          const hidingDone = this.isHideCompletedTasksForRoot(ownerRoot);
           const allDone = taskStats.done === taskStats.total;
           const ringBtn = host.createEl("button", {
             cls: "pn-task-btn pn-task-progress-btn",
@@ -2969,14 +3225,12 @@ export class PureNodeView extends TextFileView {
           });
           const toggleHideDone = () => {
             this.commitChange(() => {
-              this.doc.hideCompletedTasks = !hidingDone;
+              ownerRoot.hideCompletedTasks = !hidingDone;
             });
             if (this.viewPopoverOpen) this.renderViewPopover();
           };
           const toggleAllTasks = () => {
-            this.commitChange(() => {
-              this.toggleAllDescendantTasks(box.node);
-            });
+            this.toggleAllDescendantTasksWithFade(box.node);
           };
           this.attachTooltip(ringBtn, {
             title: `${taskStats.done} / ${taskStats.total} completed`,
@@ -3006,9 +3260,7 @@ export class PureNodeView extends TextFileView {
           ringBtn.onclick = (e) => {
             e.stopPropagation();
             if (e.altKey || taskStats.done === 0) {
-              this.commitChange(() => {
-                this.toggleAllDescendantTasks(box.node);
-              });
+              toggleAllTasks();
               return;
             }
             toggleHideDone();
@@ -3032,13 +3284,7 @@ export class PureNodeView extends TextFileView {
           cbBtn.onpointerdown = (e) => e.stopPropagation();
           cbBtn.onclick = (e) => {
             e.stopPropagation();
-            const nextChecked = !box.node.taskChecked;
-            this.commitChange(() => {
-              box.node.taskChecked = nextChecked;
-            });
-            this.notifyPureTasksCompletions([
-              { title: box.node.text, completed: nextChecked }
-            ]);
+            this.toggleTaskChecked(box.node);
           };
         }
       };
@@ -3252,9 +3498,9 @@ export class PureNodeView extends TextFileView {
       let splitHasRightFold = false;
 
       if (hasChildren && isRootSplit && !isRootFullyCollapsed) {
-        const hideCompleted = this.isHideCompletedTasks();
+        const hideCompleted = this.isHideCompletedTasksForRoot(box.node);
         const eligibleChildren = box.node.children.filter(
-          (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false))
+          (c) => !(hideCompleted && isNodeHiddenByCompletedFilter(c, false, this.completingNodeIds))
         );
         const leftChildren: MindNode[] = [];
         const rightChildren: MindNode[] = [];
@@ -3271,7 +3517,7 @@ export class PureNodeView extends TextFileView {
 
           const hiddenDirect = childrenOnSide.filter((c) => Boolean(c.hidden));
           const hiddenCountOnSide = hiddenDirect.reduce(
-            (acc, c) => acc + 1 + countDescendants(c, hideCompleted),
+            (acc, c) => acc + 1 + countDescendants(c, hideCompleted, this.completingNodeIds),
             0
           );
           const hasVisibleOnSide = hiddenDirect.length < childrenOnSide.length;
@@ -3531,6 +3777,31 @@ export class PureNodeView extends TextFileView {
     return { total, done };
   }
 
+  private updatePureTasksHeaderState(): void {
+    if (!this.pureTasksActionEl || !this.file) return;
+    const pluginsApi = (
+      this.app as unknown as {
+        plugins?: { getPlugin?: (id: string) => unknown };
+      }
+    ).plugins;
+    const ptPlugin = pluginsApi?.getPlugin?.("pure-tasks") as
+      | { isFileTrackedInPureTasks?: (file: TFile) => boolean }
+      | undefined;
+    let tracked = false;
+    if (ptPlugin?.isFileTrackedInPureTasks) {
+      tracked = ptPlugin.isFileTrackedInPureTasks(this.file);
+    } else {
+      const fm: Record<string, unknown> | undefined =
+        this.app.metadataCache.getFileCache(this.file)?.frontmatter;
+      tracked = Boolean(fm && (fm["pure-task"] === true || fm["pure_task"] === true));
+    }
+    this.pureTasksActionEl.toggleClass("is-pt-tracked", tracked);
+    this.pureTasksActionEl.setAttr(
+      "aria-label",
+      tracked ? "Pure Tasks Details" : "Add to Pure Tasks"
+    );
+  }
+
   private notifyPureTasksCompletions(
     changes: Array<{ title: string; completed: boolean }>
   ): void {
@@ -3555,19 +3826,22 @@ export class PureNodeView extends TextFileView {
     }
   }
 
-  private toggleAllDescendantTasks(node: MindNode): void {
+  private toggleAllDescendantTasks(node: MindNode): string[] {
     const { total, done } = this.getDescendantTaskStats(node);
     const nextVal = done < total;
     const changes: Array<{ title: string; completed: boolean }> = [];
+    const newlyCompletedIds: string[] = [];
     if (node.isTask && Boolean(node.taskChecked) !== nextVal) {
       node.taskChecked = nextVal;
       changes.push({ title: node.text, completed: nextVal });
+      if (nextVal) newlyCompletedIds.push(node.id);
     }
     const walk = (n: MindNode) => {
       for (const child of n.children) {
         if (child.isTask && Boolean(child.taskChecked) !== nextVal) {
           child.taskChecked = nextVal;
           changes.push({ title: child.text, completed: nextVal });
+          if (nextVal) newlyCompletedIds.push(child.id);
         }
         walk(child);
       }
@@ -3575,6 +3849,41 @@ export class PureNodeView extends TextFileView {
     walk(node);
     if (changes.length > 0) {
       this.notifyPureTasksCompletions(changes);
+    }
+    return newlyCompletedIds;
+  }
+
+  private toggleAllDescendantTasksWithFade(node: MindNode): void {
+    const found = this.findNodeAndParent(node.id);
+    const hideCompleted = this.isHideCompletedTasksForRoot(found?.root ?? node);
+    const { total, done } = this.getDescendantTaskStats(node);
+    const completing = done < total;
+
+    if (completing && hideCompleted) {
+      const pendingIds: string[] = [];
+      const collect = (n: MindNode) => {
+        if (n.isTask && !n.taskChecked) pendingIds.push(n.id);
+        for (const c of n.children) collect(c);
+      };
+      collect(node);
+      for (const id of pendingIds) {
+        this.cancelCompletingFade(id);
+        this.completingNodeIds.add(id);
+      }
+      let newlyCompleted: string[] = [];
+      this.commitChange(() => {
+        newlyCompleted = this.toggleAllDescendantTasks(node);
+      });
+      this.scheduleCompletedNodeFade(newlyCompleted);
+    } else {
+      const clearSubtree = (n: MindNode) => {
+        this.cancelCompletingFade(n.id);
+        for (const c of n.children) clearSubtree(c);
+      };
+      clearSubtree(node);
+      this.commitChange(() => {
+        this.toggleAllDescendantTasks(node);
+      });
     }
   }
 
@@ -3731,32 +4040,6 @@ export class PureNodeView extends TextFileView {
       });
     };
 
-    const hideCompleted = this.isHideCompletedTasks();
-    const outlineHiddenCache = new Map<string, boolean>();
-    const outlineVisibleChildrenCache = new Map<string, MindNode[]>();
-    const isOutlineHidden = (n: MindNode, isRoot: boolean): boolean => {
-      if (!hideCompleted || isRoot) return false;
-      const cached = outlineHiddenCache.get(n.id);
-      if (cached !== undefined) return cached;
-      let hidden = false;
-      if (n.isTask) {
-        hidden = Boolean(n.taskChecked);
-      } else if (n.children.length > 0) {
-        hidden = n.children.every((child) => isOutlineHidden(child, false));
-      }
-      outlineHiddenCache.set(n.id, hidden);
-      return hidden;
-    };
-    const getOutlineVisibleChildren = (n: MindNode): MindNode[] => {
-      if (!hideCompleted) return n.children;
-      let kids = outlineVisibleChildrenCache.get(n.id);
-      if (!kids) {
-        kids = n.children.filter((child) => !isOutlineHidden(child, false));
-        outlineVisibleChildrenCache.set(n.id, kids);
-      }
-      return kids;
-    };
-
     const activeTheme = getThemeVariant(this.doc.theme, this.isDarkMode());
     const visibleOutlineIds: string[] = [];
 
@@ -3765,8 +4048,18 @@ export class PureNodeView extends TextFileView {
       node: MindNode,
       depth: number,
       parent: MindNode | null,
+      ownerRoot: MindNode,
       inheritedColor?: string
     ) => {
+      const hideCompleted = this.isHideCompletedTasksForRoot(ownerRoot);
+      const isOutlineHidden = (n: MindNode, isRoot: boolean): boolean => {
+        if (!hideCompleted || isRoot) return false;
+        return isNodeHiddenByCompletedFilter(n, false, this.completingNodeIds);
+      };
+      const getOutlineVisibleChildren = (n: MindNode): MindNode[] => {
+        if (!hideCompleted) return n.children;
+        return n.children.filter((child) => !isOutlineHidden(child, false));
+      };
       if (isOutlineHidden(node, depth === 0)) {
         return;
       }
@@ -3791,14 +4084,16 @@ export class PureNodeView extends TextFileView {
       const hasChildren = visibleChildren.length > 0;
       const isFullyCollapsed = hiddenCount > 0 && canvasVisibleChildren.length === 0;
       const isPartialCollapse = hiddenCount > 0 && canvasVisibleChildren.length > 0;
+      const isOutlineFading = this.isNodeVisuallyFading(node, depth === 0);
 
       const row = branch.createDiv({
         cls: `pn-outline-item ${this.selectedNodeIds.has(node.id) ? "is-selected" : ""} ${
           hasChildren ? "has-children" : ""
         } ${depth === 0 ? "is-root" : "is-branch-colored"} ${
           node.isTask && node.taskChecked ? "is-done" : ""
-        }`
+        } ${isOutlineFading ? "is-completing-fade" : ""}`
       });
+      row.dataset.nodeId = node.id;
 
       row.oncontextmenu = (e) => {
         if (!box) return;
@@ -3913,7 +4208,7 @@ export class PureNodeView extends TextFileView {
       const outlineCheckFg = this.getAutoContrastTextColor(outlineRingColor);
 
       if (outlineTaskStats.total > 0) {
-        const hidingDone = this.isHideCompletedTasks();
+        const hidingDone = this.isHideCompletedTasksForRoot(ownerRoot);
         const allDone = outlineTaskStats.done === outlineTaskStats.total;
         const ringBtn = row.createEl("button", {
           cls: "pn-task-btn pn-outline-task-btn",
@@ -3921,14 +4216,12 @@ export class PureNodeView extends TextFileView {
         });
         const toggleOutlineHideDone = () => {
           this.commitChange(() => {
-            this.doc.hideCompletedTasks = !hidingDone;
+            ownerRoot.hideCompletedTasks = !hidingDone;
           });
           if (this.viewPopoverOpen) this.renderViewPopover();
         };
         const toggleOutlineAllTasks = () => {
-          this.commitChange(() => {
-            this.toggleAllDescendantTasks(node);
-          });
+          this.toggleAllDescendantTasksWithFade(node);
         };
         this.attachTooltip(ringBtn, {
           title: `${outlineTaskStats.done} / ${outlineTaskStats.total} completed`,
@@ -3960,9 +4253,7 @@ export class PureNodeView extends TextFileView {
         ringBtn.onclick = (e) => {
           e.stopPropagation();
           if (e.altKey || outlineTaskStats.done === 0) {
-            this.commitChange(() => {
-              this.toggleAllDescendantTasks(node);
-            });
+            toggleOutlineAllTasks();
             return;
           }
           toggleOutlineHideDone();
@@ -3980,11 +4271,7 @@ export class PureNodeView extends TextFileView {
         this.appendTaskCheckSvg(cbBtn, outlineRingColor, Boolean(node.taskChecked), outlineCheckFg);
         cbBtn.onclick = (e) => {
           e.stopPropagation();
-          const nextChecked = !node.taskChecked;
-          this.commitChange(() => {
-            node.taskChecked = nextChecked;
-          });
-          this.notifyPureTasksCompletions([{ title: node.text, completed: nextChecked }]);
+          this.toggleTaskChecked(node);
         };
       }
 
@@ -4200,13 +4487,13 @@ export class PureNodeView extends TextFileView {
               ? child.style.branchColor ||
                 activeTheme.branchPalette[idx % activeTheme.branchPalette.length]
               : branchColor;
-          renderItem(childrenEl, child, depth + 1, node, childInherited);
+          renderItem(childrenEl, child, depth + 1, node, ownerRoot, childInherited);
         });
       }
     };
 
     this.doc.roots.forEach((root) => {
-      renderItem(list, root, 0, null);
+      renderItem(list, root, 0, null, root);
     });
   }
 
@@ -4218,9 +4505,9 @@ export class PureNodeView extends TextFileView {
     if (idx < 0) return;
 
     this.editingOutlineNodeId = null;
-    const hideCompleted = this.isHideCompletedTasks();
+    const hideCompleted = this.isHideCompletedTasksForRoot(found.root);
     const isVisibleSibling = (c: MindNode) =>
-      !hideCompleted || !isNodeHiddenByCompletedFilter(c, false);
+      !hideCompleted || !isNodeHiddenByCompletedFilter(c, false, this.completingNodeIds);
 
     if (dir === "up") {
       let targetIdx = -1;
@@ -4992,6 +5279,35 @@ export class PureNodeView extends TextFileView {
             }
           });
         });
+
+        const taskTargetRoots: MindNode[] = [];
+        const seenRootIds = new Set<string>();
+        for (const n of indicatorTargets) {
+          const r = this.findNodeAndParent(n.id)?.root;
+          if (r && !seenRootIds.has(r.id)) {
+            seenRootIds.add(r.id);
+            taskTargetRoots.push(r);
+          }
+        }
+        if (taskTargetRoots.length > 0) {
+          const showingCompleted = !taskTargetRoots.every((r) =>
+            this.isHideCompletedTasksForRoot(r)
+          );
+          addAdvSwitch(
+            "Show Completed Tasks",
+            "When off, completed tasks under this root fade out and stay hidden",
+            showingCompleted,
+            () => {
+              this.commitChange(() => {
+                const nextHide = showingCompleted;
+                for (const r of taskTargetRoots) {
+                  r.hideCompletedTasks = nextHide;
+                }
+              });
+              if (this.viewPopoverOpen) this.renderViewPopover();
+            }
+          );
+        }
       }
 
       const countTargets = targets.filter((n) => n.children.length > 0);
@@ -5974,7 +6290,8 @@ export class PureNodeView extends TextFileView {
       this.expandedOverrideIds,
       this.isHideCompletedTasks(),
       this.isShowBranchCounts(),
-      this.dragState.lockedRootY
+      this.dragState.lockedRootY,
+      this.completingNodeIds
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -6286,7 +6603,9 @@ export class PureNodeView extends TextFileView {
       theme,
       this.expandedOverrideIds,
       this.isHideCompletedTasks(),
-      this.isShowBranchCounts()
+      this.isShowBranchCounts(),
+      undefined,
+      this.completingNodeIds
     );
     this.boxes = layoutRes.boxes;
     this.boxMap = layoutRes.boxMap;
@@ -6567,15 +6886,31 @@ export class PureNodeView extends TextFileView {
         });
       }
 
-      if (hasCompletedInSelection) {
-        const showingCompleted = !this.isHideCompletedTasks();
-        addCheckRow("Completed Tasks", showingCompleted, () => {
-          this.commitChange(() => {
-            this.doc.hideCompletedTasks = showingCompleted;
+      if (indicatorTargets.length > 0) {
+        const taskTargetRoots: MindNode[] = [];
+        const seenRootIds = new Set<string>();
+        for (const n of indicatorTargets) {
+          const r = this.findNodeAndParent(n.id)?.root;
+          if (r && !seenRootIds.has(r.id)) {
+            seenRootIds.add(r.id);
+            taskTargetRoots.push(r);
+          }
+        }
+        if (taskTargetRoots.length > 0) {
+          const showingCompleted = !taskTargetRoots.every((r) =>
+            this.isHideCompletedTasksForRoot(r)
+          );
+          addCheckRow("Show Completed Tasks", showingCompleted, () => {
+            this.commitChange(() => {
+              const nextHide = showingCompleted;
+              for (const r of taskTargetRoots) {
+                r.hideCompletedTasks = nextHide;
+              }
+            });
+            if (this.viewPopoverOpen) this.renderViewPopover();
+            renderItems();
           });
-          if (this.viewPopoverOpen) this.renderViewPopover();
-          renderItems();
-        });
+        }
       }
 
       if (countTargets.length > 0) {
@@ -6856,6 +7191,9 @@ export class PureNodeView extends TextFileView {
           .onClick(() => {
             this.commitChange(() => {
               this.doc.hideCompletedTasks = !hidingCompleted;
+              for (const r of this.doc.roots) {
+                r.hideCompletedTasks = undefined;
+              }
             });
             if (this.viewPopoverOpen) this.renderViewPopover();
           })
@@ -7376,11 +7714,13 @@ export class PureNodeView extends TextFileView {
   }
 
   private findLastVisibleChild(parent: MindNode): MindNode | null {
-    const hideCompleted = this.isHideCompletedTasks();
+    const hideCompleted = this.isHideCompletedTasksForNode(parent.id);
     for (let i = parent.children.length - 1; i >= 0; i--) {
       const c = parent.children[i];
       if (c.hidden) continue;
-      if (hideCompleted && isNodeHiddenByCompletedFilter(c, false)) continue;
+      if (hideCompleted && isNodeHiddenByCompletedFilter(c, false, this.completingNodeIds)) {
+        continue;
+      }
       return c;
     }
     return parent.children.length > 0 ? parent.children[parent.children.length - 1] : null;

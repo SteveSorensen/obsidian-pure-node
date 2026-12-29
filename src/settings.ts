@@ -159,8 +159,8 @@ export class PureNodeSettingTab extends PluginSettingTab {
 
     const items: SettingDefinitionItem[] = [
       {
-        name: "Auto-open notes with pure-node: true",
-        desc: "Automatically open Markdown files in Mind Map view when their YAML frontmatter includes pure-node: true.",
+        name: "Auto-open notes with Pure Node data",
+        desc: "Automatically open Markdown files in Mind Map view when their YAML frontmatter includes pure-node: true or pure-node-data.",
         control: {
           type: "toggle",
           key: "autoOpenPureNode",

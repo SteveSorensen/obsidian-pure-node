@@ -196,31 +196,39 @@ export function measureNodeSize(
  */
 export function isNodeHiddenByCompletedFilter(
   node: MindNode,
-  isRoot = false
+  isRoot = false,
+  keepVisibleIds?: ReadonlySet<string>
 ): boolean {
   if (isRoot) return false;
+  if (keepVisibleIds?.has(node.id)) return false;
   if (node.isTask && node.taskChecked) {
     return true;
   }
   if (node.children.length === 0) return false;
-  return node.children.every((child) => isNodeHiddenByCompletedFilter(child, false));
+  return node.children.every((child) =>
+    isNodeHiddenByCompletedFilter(child, false, keepVisibleIds)
+  );
 }
 
 export function getVisibleChildren(
   node: MindNode,
-  hideCompletedTasks: boolean
+  hideCompletedTasks: boolean,
+  keepVisibleIds?: ReadonlySet<string>
 ): MindNode[] {
   if (!hideCompletedTasks) return node.children;
-  return node.children.filter((child) => !isNodeHiddenByCompletedFilter(child, false));
+  return node.children.filter(
+    (child) => !isNodeHiddenByCompletedFilter(child, false, keepVisibleIds)
+  );
 }
 
 export function countDescendants(
   node: MindNode,
-  hideCompletedTasks = false
+  hideCompletedTasks = false,
+  keepVisibleIds?: ReadonlySet<string>
 ): number {
   let count = 0;
-  for (const child of getVisibleChildren(node, hideCompletedTasks)) {
-    count += 1 + countDescendants(child, hideCompletedTasks);
+  for (const child of getVisibleChildren(node, hideCompletedTasks, keepVisibleIds)) {
+    count += 1 + countDescendants(child, hideCompletedTasks, keepVisibleIds);
   }
   return count;
 }
@@ -241,105 +249,112 @@ export function computeLayout(
   expandedOverrideIds?: Set<string>,
   hideCompletedTasks = false,
   showBranchCounts = true,
-  lockedRootY?: ReadonlyMap<string, number>
+  lockedRootY?: ReadonlyMap<string, number>,
+  keepVisibleCompletedIds?: ReadonlySet<string>
 ): { boxes: LayoutNodeBox[]; boxMap: Map<string, LayoutNodeBox> } {
   const boxes: LayoutNodeBox[] = [];
   const boxMap = new Map<string, LayoutNodeBox>();
-  const sizeCache = new Map<string, { width: number; height: number }>();
-  const hiddenCache = new Map<string, boolean>();
-  const visibleChildrenCache = new Map<string, MindNode[]>();
-  const descCountCache = new Map<string, number>();
   const fontFamily = resolveMapFontStack(doc.fontFamily) ?? getInterfaceFontFamily();
   const maxDepth = doc.maxDepth && doc.maxDepth > 0 ? doc.maxDepth : 0;
-
-  const isHidden = (n: MindNode): boolean => {
-    if (!hideCompletedTasks) return false;
-    const cached = hiddenCache.get(n.id);
-    if (cached !== undefined) return cached;
-    let hidden = false;
-    if (n.isTask && n.taskChecked) {
-      hidden = true;
-    } else if (n.children.length > 0) {
-      hidden = n.children.every((child) => isHidden(child));
-    }
-    hiddenCache.set(n.id, hidden);
-    return hidden;
-  };
-
-  const getChildren = (n: MindNode): MindNode[] => {
-    let kids = visibleChildrenCache.get(n.id);
-    if (!kids) {
-      kids = n.children.filter((child) => !child.hidden && !isHidden(child));
-      visibleChildrenCache.set(n.id, kids);
-    }
-    return kids;
-  };
-
-  const countAllNonCompleted = (n: MindNode): number => {
-    let count = 0;
-    for (const child of n.children) {
-      if (isHidden(child)) continue;
-      count += 1 + countAllNonCompleted(child);
-    }
-    return count;
-  };
-
-  const countSelectivelyHidden = (n: MindNode): number => {
-    let count = 0;
-    for (const child of n.children) {
-      if (isHidden(child)) continue;
-      if (child.hidden) {
-        count += 1 + countAllNonCompleted(child);
-      }
-    }
-    return count;
-  };
-
-  const countVisible = (n: MindNode): number => {
-    const cached = descCountCache.get(n.id);
-    if (cached !== undefined) return cached;
-    const count = countAllNonCompleted(n);
-    descCountCache.set(n.id, count);
-    return count;
-  };
-
-  // Build set of all node IDs inside any explicitly expanded branch override
-  const unclippedIds = new Set<string>();
-  if (expandedOverrideIds && expandedOverrideIds.size > 0) {
-    const markSubtree = (n: MindNode, active: boolean) => {
-      const nextActive = active || expandedOverrideIds.has(n.id);
-      if (nextActive) unclippedIds.add(n.id);
-      for (const c of getChildren(n)) markSubtree(c, nextActive);
-    };
-    for (const r of doc.roots) markSubtree(r, false);
-  }
-
-  const isFolded = (node: MindNode, depth: number): boolean => {
-    if (node.collapsed) return true;
-    if (maxDepth > 0 && depth + 1 >= maxDepth && !unclippedIds.has(node.id)) return true;
-    return false;
-  };
-
-  const getSize = (node: MindNode, depth: number) => {
-    let s = sizeCache.get(node.id);
-    if (!s) {
-      const hasCountBadge =
-        showBranchCounts &&
-        !node.style.hideCountBadge &&
-        ((isFolded(node, depth) && countAllNonCompleted(node) > 0) ||
-          countSelectivelyHidden(node) > 0);
-      const badgeExtra = hasCountBadge && depth > 0 ? 24 : 0;
-      s = measureNodeSize(node, depth, fontFamily, badgeExtra, doc.layout === "line");
-      sizeCache.set(node.id, s);
-    }
-    return s;
-  };
 
   let cursorY = 0;
   let hasAutoRoot = false;
 
   for (let rIdx = 0; rIdx < doc.roots.length; rIdx++) {
     const root = doc.roots[rIdx];
+    const rootHideCompleted =
+      typeof root.hideCompletedTasks === "boolean"
+        ? root.hideCompletedTasks
+        : hideCompletedTasks;
+    const sizeCache = new Map<string, { width: number; height: number }>();
+    const hiddenCache = new Map<string, boolean>();
+    const visibleChildrenCache = new Map<string, MindNode[]>();
+    const descCountCache = new Map<string, number>();
+
+    const isHidden = (n: MindNode): boolean => {
+      if (!rootHideCompleted) return false;
+      if (keepVisibleCompletedIds?.has(n.id)) return false;
+      const cached = hiddenCache.get(n.id);
+      if (cached !== undefined) return cached;
+      let hidden = false;
+      if (n.isTask && n.taskChecked) {
+        hidden = true;
+      } else if (n.children.length > 0) {
+        hidden = n.children.every((child) => isHidden(child));
+      }
+      hiddenCache.set(n.id, hidden);
+      return hidden;
+    };
+
+    const getChildren = (n: MindNode): MindNode[] => {
+      let kids = visibleChildrenCache.get(n.id);
+      if (!kids) {
+        kids = n.children.filter((child) => !child.hidden && !isHidden(child));
+        visibleChildrenCache.set(n.id, kids);
+      }
+      return kids;
+    };
+
+    const countAllNonCompleted = (n: MindNode): number => {
+      let count = 0;
+      for (const child of n.children) {
+        if (isHidden(child)) continue;
+        count += 1 + countAllNonCompleted(child);
+      }
+      return count;
+    };
+
+    const countSelectivelyHidden = (n: MindNode): number => {
+      let count = 0;
+      for (const child of n.children) {
+        if (isHidden(child)) continue;
+        if (child.hidden) {
+          count += 1 + countAllNonCompleted(child);
+        }
+      }
+      return count;
+    };
+
+    const countVisible = (n: MindNode): number => {
+      const cached = descCountCache.get(n.id);
+      if (cached !== undefined) return cached;
+      const count = countAllNonCompleted(n);
+      descCountCache.set(n.id, count);
+      return count;
+    };
+
+    // Build set of all node IDs inside any explicitly expanded branch override
+    const unclippedIds = new Set<string>();
+    if (expandedOverrideIds && expandedOverrideIds.size > 0) {
+      const markSubtree = (n: MindNode, active: boolean) => {
+        const nextActive = active || expandedOverrideIds.has(n.id);
+        if (nextActive) unclippedIds.add(n.id);
+        for (const c of getChildren(n)) markSubtree(c, nextActive);
+      };
+      markSubtree(root, false);
+    }
+
+    const isFolded = (node: MindNode, depth: number): boolean => {
+      if (node.collapsed) return true;
+      if (maxDepth > 0 && depth + 1 >= maxDepth && !unclippedIds.has(node.id)) return true;
+      return false;
+    };
+
+    const getSize = (node: MindNode, depth: number) => {
+      let s = sizeCache.get(node.id);
+      if (!s) {
+        const hasCountBadge =
+          showBranchCounts &&
+          !node.style.hideCountBadge &&
+          ((isFolded(node, depth) && countAllNonCompleted(node) > 0) ||
+            countSelectivelyHidden(node) > 0);
+        const badgeExtra = hasCountBadge && depth > 0 ? 24 : 0;
+        s = measureNodeSize(node, depth, fontFamily, badgeExtra, doc.layout === "line");
+        sizeCache.set(node.id, s);
+      }
+      return s;
+    };
+
     const lockedY = lockedRootY?.get(root.id);
     const originX = root.rootPosition ? root.rootPosition.x : 0;
     const originY = root.rootPosition

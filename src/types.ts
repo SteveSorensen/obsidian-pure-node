@@ -112,6 +112,8 @@ export interface MindNode {
   collapsed?: boolean;
   /** Selectively hidden/folded into parent's count badge */
   hidden?: boolean;
+  /** Optional per-root override to hide completed tasks under this root */
+  hideCompletedTasks?: boolean;
   /** Which side of the root this level-1 branch sits on in balanced mindmap mode */
   side?: "left" | "right";
   /** Manual drag offset relative to auto-layout position */
@@ -182,6 +184,7 @@ export interface NodeVisualMeta {
   sticker?: NodeSticker;
   collapsed?: boolean;
   hidden?: boolean;
+  hideCompletedTasks?: boolean;
   side?: "left" | "right";
   manualOffset?: { dx: number; dy: number };
   rootPosition?: { x: number; y: number };

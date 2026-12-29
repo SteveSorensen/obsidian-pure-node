@@ -641,6 +641,41 @@ body.is-mobile .pn-outline-resizer {
   opacity: 0.2;
 }
 
+.pn-node.is-completing-fade {
+  opacity: 0;
+  transform: scale(0.94);
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.pn-node-shape-group {
+  transition: opacity 0.35s ease;
+}
+
+.pn-node-shape-group.is-completing-fade {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pn-branch-path {
+  transition: opacity 0.35s ease;
+}
+
+.pn-branch-path.is-completing-fade {
+  opacity: 0;
+}
+
+.pn-edge-label.is-completing-fade {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.pure-node-view-container .pn-outline-item.is-completing-fade {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
 .pn-node.is-drop-hover {
   outline: 2px dotted color-mix(in srgb, var(--interactive-accent) 55%, transparent);
   outline-offset: 4px;
@@ -4293,10 +4328,19 @@ body.mod-macos.pn-immersive-mode:not(.is-fullscreen) .pn-root.is-immersive .pn-o
   color: var(--text-on-accent);
 }
 
+.view-header .clickable-icon.pn-pt-header-action.is-pt-tracked {
+  color: var(--interactive-accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pn-accordion-chev,
   .pn-sticker-resize-handle,
-  .pn-icon-modal .pn-icon-swatch {
+  .pn-icon-modal .pn-icon-swatch,
+  .pn-node.is-completing-fade,
+  .pn-node-shape-group,
+  .pn-branch-path,
+  .pn-edge-label.is-completing-fade,
+  .pure-node-view-container .pn-outline-item.is-completing-fade {
     transition: none;
   }
 }

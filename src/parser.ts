@@ -333,6 +333,9 @@ export function parseMarkdownToDocument(
       }
       if (meta.collapsed !== undefined) node.collapsed = meta.collapsed;
       if (meta.hidden) node.hidden = true;
+      if (typeof meta.hideCompletedTasks === "boolean") {
+        node.hideCompletedTasks = meta.hideCompletedTasks;
+      }
       if (meta.side) node.side = meta.side;
       if (meta.manualOffset) node.manualOffset = { ...meta.manualOffset };
       if (meta.rootPosition) node.rootPosition = { ...meta.rootPosition };
@@ -528,6 +531,9 @@ export function serializeDocumentToMarkdown(doc: MindMapDocument): string {
     }
     if (node.collapsed) meta.collapsed = true;
     if (node.hidden) meta.hidden = true;
+    if (typeof node.hideCompletedTasks === "boolean") {
+      meta.hideCompletedTasks = node.hideCompletedTasks;
+    }
     if (node.side) meta.side = node.side;
     if (
       node.manualOffset &&
@@ -663,6 +669,8 @@ export function shouldAutoOpenAsPureNode(
   if (settings.autoOpenPureNode && frontmatter) {
     const pn = frontmatter["pure-node"];
     if (pn === true || pn === "true") return true;
+    const pnData = frontmatter["pure-node-data"];
+    if (typeof pnData === "string" && pnData.trim().length > 0) return true;
   }
   return false;
 }

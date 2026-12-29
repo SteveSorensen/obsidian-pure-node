@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Notice, Plugin, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { DEFAULT_SETTINGS, PureNodeSettings } from "./types";
 import { ensurePureNodeFrontmatter, isFileInMindMapsFolder, normalizeFolderPath, shouldAutoOpenAsPureNode } from "./parser";
 import { shouldAutoStandardizeFile, standardizeMarkdownText } from "./standardizer";
@@ -191,6 +191,13 @@ export default class PureNodePlugin extends Plugin {
       })
     );
 
+    // Keep Mind Maps folder setting in sync if the folder (or a parent folder) is renamed or moved
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        void this.handleVaultFolderRename(file, oldPath);
+      })
+    );
+
     // Add view header button on Markdown views to switch to Pure Node in one click
     this.registerEvent(
       this.app.workspace.on("layout-change", () => {
@@ -233,6 +240,27 @@ export default class PureNodePlugin extends Plugin {
 
   public async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  private async handleVaultFolderRename(file: TAbstractFile, oldPath: string): Promise<void> {
+    if (!(file instanceof TFolder)) return;
+    const oldNorm = normalizeFolderPath(oldPath);
+    const newNorm = normalizeFolderPath(file.path);
+    const cur = normalizeFolderPath(this.settings.mindMapsFolder || "");
+    if (!oldNorm || !cur) return;
+
+    let updated: string | null = null;
+    if (cur.toLowerCase() === oldNorm.toLowerCase()) {
+      updated = newNorm;
+    } else if (cur.toLowerCase().startsWith(`${oldNorm.toLowerCase()}/`)) {
+      updated = `${newNorm}${cur.slice(oldNorm.length)}`;
+    }
+
+    if (updated !== null && updated !== cur) {
+      this.settings.mindMapsFolder = updated;
+      await this.saveSettings();
+      new Notice(`Pure Node: Mind Maps folder updated to "${updated}"`);
+    }
   }
 
   public async switchLeafToMindMap(leaf: WorkspaceLeaf, file: TFile): Promise<void> {
