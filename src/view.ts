@@ -3646,7 +3646,7 @@ export class PureNodeView extends TextFileView {
           e.preventDefault();
           if (this.editingNodeId) {
             const activeInput = this.htmlLayerEl.querySelector("textarea.pn-node-editor");
-            if (activeInput instanceof HTMLTextAreaElement) {
+            if (activeInput?.instanceOf(HTMLTextAreaElement)) {
               this.finishEditing(this.editingNodeId, activeInput.value, true);
             }
           }
@@ -3697,7 +3697,7 @@ export class PureNodeView extends TextFileView {
           e.preventDefault();
           if (this.editingNodeId) {
             const activeInput = this.htmlLayerEl.querySelector("textarea.pn-node-editor");
-            if (activeInput instanceof HTMLTextAreaElement) {
+            if (activeInput?.instanceOf(HTMLTextAreaElement)) {
               this.finishEditing(this.editingNodeId, activeInput.value, true);
             }
           }
@@ -5641,7 +5641,7 @@ export class PureNodeView extends TextFileView {
 
     this.aiBarEl.removeClass("pn-hidden");
     const prevFocused =
-      document.activeElement instanceof HTMLInputElement &&
+      Boolean(document.activeElement?.instanceOf(HTMLInputElement)) &&
       this.aiBarEl.contains(document.activeElement);
     this.aiBarEl.empty();
 
@@ -6044,9 +6044,9 @@ export class PureNodeView extends TextFileView {
         const target = e.target;
         if (target instanceof HTMLElement) {
           const isFormControl =
-            target instanceof HTMLInputElement ||
-            target instanceof HTMLTextAreaElement ||
-            target instanceof HTMLSelectElement ||
+            target.instanceOf(HTMLInputElement) ||
+            target.instanceOf(HTMLTextAreaElement) ||
+            target.instanceOf(HTMLSelectElement) ||
             target.isContentEditable;
           if (isFormControl) return;
           if (
