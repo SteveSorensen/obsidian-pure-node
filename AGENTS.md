@@ -39,7 +39,7 @@ Obsidian community plugin (`pure-node`) — a MindNode-inspired visual mind mapp
   npm run deploy /Users/Steve/GitHub/Phoenix
   ```
 - **Git Workflow (Non-Negotiable)**: Never run `git add`, `git commit`, or `git push` in `PureNode` or `Phoenix` unless Steve explicitly asks.
-- **iPad Test Cycle**: When Steve asks to test on iPad, deploy to `Phoenix`, then commit and push **Phoenix only** (leaving `PureNode` uncommitted until testing finishes).
+- **iPad Test Cycle (Sticky Session Mode)**: Whenever Steve mentions testing on iPad (e.g., "testing on iPad", "I'm on iPad"), treat it as active for **all subsequent turns in that session**: after every build, deploy to **both** `Sandbox` and `Phoenix`, then `git add`, `git commit`, and `git push` **only** `.obsidian/plugins/pure-node/{main.js,manifest.json,styles.css}` in **Phoenix** (never unrelated vault changes, and leave `PureNode` uncommitted until testing finishes).
 
 ## Bug Fix Mode (When Steve Reports a Bug)
 

@@ -108,7 +108,7 @@ export function measureNodeSize(
   const family = cachedFontFamily ?? getInterfaceFontFamily();
   const font = isRoot ? `700 16px ${family}` : `500 13.5px ${family}`;
   const fallbackCharW = isRoot ? 8.8 : 7.3;
-  const lineH = isRoot ? 22 : 18.5;
+  const lineH = isRoot ? 22 : 19.5;
   const padX = isRoot ? 30 : isMain ? 24 : 20;
   const padY = isRoot ? 15 : isMain ? 12 : 10;
   const extraTask =
@@ -259,6 +259,7 @@ export function computeLayout(
 
   let cursorY = 0;
   let hasAutoRoot = false;
+  const placedRootBounds: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = [];
 
   for (let rIdx = 0; rIdx < doc.roots.length; rIdx++) {
     const root = doc.roots[rIdx];
@@ -398,6 +399,8 @@ export function computeLayout(
     };
     accumulateOffsets(root, 0, 0, 0);
 
+    let rootMinX = Infinity;
+    let rootMaxX = -Infinity;
     let rootMinY = Infinity;
     let rootMaxY = -Infinity;
     for (const box of rootBoxes) {
@@ -409,23 +412,29 @@ export function computeLayout(
         box.x += off.dx;
         box.y += off.dy;
       }
+      rootMinX = Math.min(rootMinX, box.x - box.width / 2);
+      rootMaxX = Math.max(rootMaxX, box.x + box.width / 2);
       rootMinY = Math.min(rootMinY, box.y - box.height / 2);
       rootMaxY = Math.max(rootMaxY, box.y + box.height / 2);
     }
 
-    // Prevent auto-stacked roots from overlapping the previous root's bounding box
-    if (
-      !root.rootPosition &&
-      lockedY === undefined &&
-      hasAutoRoot &&
-      Number.isFinite(rootMinY) &&
-      rootMinY < cursorY
-    ) {
-      const shiftY = cursorY - rootMinY;
-      for (const box of rootBoxes) {
-        box.y += shiftY;
+    // Prevent auto-stacked roots from overlapping any previously placed root's bounding box
+    if (!root.rootPosition && lockedY === undefined && Number.isFinite(rootMinY)) {
+      let requiredMinY = hasAutoRoot ? cursorY : -Infinity;
+      for (const prev of placedRootBounds) {
+        const horizOverlap = prev.minX <= rootMaxX + 24 && prev.maxX >= rootMinX - 24;
+        if (horizOverlap) {
+          requiredMinY = Math.max(requiredMinY, prev.maxY + MULTI_ROOT_GAP);
+        }
       }
-      rootMaxY += shiftY;
+      if (Number.isFinite(requiredMinY) && rootMinY < requiredMinY) {
+        const shiftY = requiredMinY - rootMinY;
+        for (const box of rootBoxes) {
+          box.y += shiftY;
+        }
+        rootMinY += shiftY;
+        rootMaxY += shiftY;
+      }
     }
 
     for (const box of rootBoxes) {
@@ -433,9 +442,13 @@ export function computeLayout(
       boxMap.set(box.node.id, box);
     }
 
+    if (Number.isFinite(rootMinY) && Number.isFinite(rootMaxY)) {
+      placedRootBounds.push({ minX: rootMinX, maxX: rootMaxX, minY: rootMinY, maxY: rootMaxY });
+    }
+
     if (!root.rootPosition) {
       hasAutoRoot = true;
-      cursorY = (Number.isFinite(rootMaxY) ? rootMaxY : originY) + MULTI_ROOT_GAP;
+      cursorY = Math.max(cursorY, (Number.isFinite(rootMaxY) ? rootMaxY : originY) + MULTI_ROOT_GAP);
     }
   }
 

@@ -4289,11 +4289,12 @@ export class PureNodeView extends TextFileView {
           const trimmed = input.value.trim();
           if (trimmed && trimmed !== node.text) {
             const isPrimaryRoot = this.doc.roots[0]?.id === node.id;
+            const previousText = node.text;
             this.commitChange(() => {
               node.text = trimmed;
             });
             if (isPrimaryRoot) {
-              void this.renameFileForRoot(trimmed);
+              void this.renameFileForRoot(trimmed, previousText);
             }
           } else {
             this.renderOutline();
@@ -6040,10 +6041,31 @@ export class PureNodeView extends TextFileView {
       "keydown",
       (e) => {
         if (this.editingNodeId) return;
+        const target = e.target;
+        if (target instanceof HTMLElement) {
+          const isFormControl =
+            target instanceof HTMLInputElement ||
+            target instanceof HTMLTextAreaElement ||
+            target instanceof HTMLSelectElement ||
+            target.isContentEditable;
+          if (isFormControl) return;
+          if (
+            e.key !== "Escape" &&
+            target.closest(".pn-ai-bar-host, .pn-view-popover, .pn-floating-actions, .pn-touch-bar")
+          ) {
+            return;
+          }
+        }
         const mod = e.metaKey || e.ctrlKey;
 
         if (e.key === "Escape") {
-          if (this.viewPopoverOpen) {
+          if (this.aiBarOpen) {
+            e.preventDefault();
+            this.aiBarOpen = false;
+            this.aiBarDismissed = true;
+            this.renderAiBar();
+            this.renderFloatingActions();
+          } else if (this.viewPopoverOpen) {
             e.preventDefault();
             this.viewPopoverOpen = false;
             this.renderViewPopover();
@@ -7668,33 +7690,14 @@ export class PureNodeView extends TextFileView {
   // ==================== TREE OPERATIONS ====================
 
   private addNewRootAt(worldX?: number, worldY?: number): void {
-    let x = worldX;
-    let y = worldY;
-    if (x === undefined || y === undefined) {
-      let maxY = 0;
-      let centerX = 0;
-      if (this.boxes.length > 0) {
-        let minX = Infinity;
-        let maxX = -Infinity;
-        maxY = -Infinity;
-        for (const b of this.boxes) {
-          minX = Math.min(minX, b.x - b.width / 2);
-          maxX = Math.max(maxX, b.x + b.width / 2);
-          maxY = Math.max(maxY, b.y + b.height / 2);
-        }
-        centerX = (minX + maxX) / 2;
-      }
-      x = centerX;
-      y = this.boxes.length > 0 ? maxY + 120 : 0;
-    }
-
+    const hasExplicitPos = worldX !== undefined && worldY !== undefined;
     const newRoot: MindNode = {
       id: createNodeId(),
       metaKey: "",
       text: "New Topic",
       origin: "heading",
       headingLevel: 1,
-      rootPosition: { x, y },
+      rootPosition: hasExplicitPos ? { x: worldX, y: worldY } : undefined,
       style: {},
       children: []
     };
@@ -8000,6 +8003,7 @@ export class PureNodeView extends TextFileView {
     this.editingNodeId = null;
     const trimmed = newText.trim();
     const changed = Boolean(found && trimmed && trimmed !== found.node.text);
+    const previousText = found ? found.node.text : "";
     const isPrimaryRoot = Boolean(found && this.doc.roots[0]?.id === found.node.id);
 
     if (fromBlur) {
@@ -8011,7 +8015,7 @@ export class PureNodeView extends TextFileView {
           }
         }, false);
         if (isPrimaryRoot) {
-          void this.renameFileForRoot(found.node.text);
+          void this.renameFileForRoot(found.node.text, previousText);
         }
       }
       const theme = getThemeVariant(this.doc.theme, this.isDarkMode());
@@ -8041,7 +8045,7 @@ export class PureNodeView extends TextFileView {
         }
       });
       if (isPrimaryRoot) {
-        void this.renameFileForRoot(found.node.text);
+        void this.renameFileForRoot(found.node.text, previousText);
       }
     } else {
       this.renderAll();
@@ -8049,18 +8053,32 @@ export class PureNodeView extends TextFileView {
     this.stageEl.focus({ preventScroll: true });
   }
 
-  private async renameFileForRoot(newTitle: string): Promise<void> {
+  private async renameFileForRoot(newTitle: string, previousTitle?: string): Promise<void> {
     const file = this.file;
     if (!file) return;
 
-    const sanitized = newTitle
-      .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$2$1")
-      .replace(/[\\/:*?"<>|]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^\.+/, "")
-      .trim();
+    // Smart Guard: never auto-rename multi-root maps, and only auto-rename when
+    // the file still has a placeholder name ("Untitled*") or previously matched the root text.
+    if (this.doc.roots.length !== 1) return;
 
+    const sanitizeName = (raw: string): string =>
+      raw
+        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, "$2$1")
+        .replace(/[\\/:*?"<>|]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^\.+/, "")
+        .trim();
+
+    const currentBase = file.basename.trim();
+    const isPlaceholder = /^(untitled|mind map|new mind map)(\s+\d+)?$/i.test(currentBase);
+    const prevSanitized = previousTitle ? sanitizeName(previousTitle) : "";
+    const wasSynced = Boolean(
+      prevSanitized && prevSanitized.toLowerCase() === currentBase.toLowerCase()
+    );
+    if (!isPlaceholder && !wasSynced) return;
+
+    const sanitized = sanitizeName(newTitle);
     if (!sanitized || sanitized === file.basename) return;
 
     const parentPath =
