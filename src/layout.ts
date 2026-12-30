@@ -168,7 +168,19 @@ export function measureNodeSize(
     return { width: d, height: d };
   }
   if (effShape === "star") {
-    const d = Math.round(Math.max(width * 1.2, height * 2.1, isRoot ? 132 : 94));
+    // Classic 5-point pentagram star (innerR = 0.381966 * outerR) with text centered
+    // slightly above center (paddingBottom = 10% of height -> y_c = -0.10 * outerR).
+    // Along the lower side-arm edge, half-width at bottom of content box (w, h) is:
+    //   x = 0.6634 * outerR - 0.6882 * h  =>  d >= 1.507 * w + 2.075 * h
+    const innerW = Math.max(28, width - (isRoot ? 14 : 10));
+    const innerH = Math.max(18, height - (isRoot ? 12 : 8));
+    const d = Math.round(
+      Math.max(
+        innerW * 1.52 + innerH * 2.1,
+        height * 2.4,
+        isRoot ? 144 : 100
+      )
+    );
     return { width: d, height: d };
   }
   if (effShape === "diamond") {

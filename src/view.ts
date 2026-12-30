@@ -231,7 +231,7 @@ export class PureNodeView extends TextFileView {
   private lastMenuOpenTime = 0;
   private displayPopoverEl: HTMLDivElement | null = null;
   private displayPopoverCleanup: (() => void) | null = null;
-  private activeTouchPointers = new Map<number, { x: number; y: number }>();
+  private activeTouchPointers = new Map<number, { x: number; y: number; lastSeen: number }>();
   private pinchState: {
     startDist: number;
     startZoom: number;
@@ -935,6 +935,44 @@ export class PureNodeView extends TextFileView {
     }
   }
 
+  private syncAncestorTaskStates(
+    startNodeId: string,
+    markCompletingForFade = false
+  ): {
+    changes: Array<{ title: string; completed: boolean }>;
+    newlyCompletedIds: string[];
+  } {
+    const changes: Array<{ title: string; completed: boolean }> = [];
+    const newlyCompletedIds: string[] = [];
+    let curId = startNodeId;
+    while (true) {
+      const found = this.findNodeAndParent(curId);
+      const parent = found?.parent ?? null;
+      if (!parent) break;
+      if (parent.isTask) {
+        const { total, done } = this.getDescendantTaskStats(parent);
+        if (total > 0) {
+          const allChildrenDone = done === total;
+          if (Boolean(parent.taskChecked) !== allChildrenDone) {
+            parent.taskChecked = allChildrenDone;
+            changes.push({ title: parent.text, completed: allChildrenDone });
+            if (allChildrenDone) {
+              newlyCompletedIds.push(parent.id);
+              if (markCompletingForFade) {
+                this.cancelCompletingFade(parent.id);
+                this.completingNodeIds.add(parent.id);
+              }
+            } else {
+              this.cancelCompletingFade(parent.id);
+            }
+          }
+        }
+      }
+      curId = parent.id;
+    }
+    return { changes, newlyCompletedIds };
+  }
+
   private toggleTaskChecked(node: MindNode): void {
     const nextChecked = !node.taskChecked;
     const found = this.findNodeAndParent(node.id);
@@ -943,17 +981,31 @@ export class PureNodeView extends TextFileView {
     if (nextChecked && hideCompleted) {
       this.cancelCompletingFade(node.id);
       this.completingNodeIds.add(node.id);
+      let ancestorChanges: Array<{ title: string; completed: boolean }> = [];
+      let ancestorCompletedIds: string[] = [];
       this.commitChange(() => {
         node.taskChecked = true;
+        const synced = this.syncAncestorTaskStates(node.id, true);
+        ancestorChanges = synced.changes;
+        ancestorCompletedIds = synced.newlyCompletedIds;
       });
-      this.notifyPureTasksCompletions([{ title: node.text, completed: true }]);
-      this.scheduleCompletedNodeFade([node.id]);
+      this.notifyPureTasksCompletions([
+        { title: node.text, completed: true },
+        ...ancestorChanges
+      ]);
+      this.scheduleCompletedNodeFade([node.id, ...ancestorCompletedIds]);
     } else {
       this.cancelCompletingFade(node.id);
+      let ancestorChanges: Array<{ title: string; completed: boolean }> = [];
       this.commitChange(() => {
         node.taskChecked = nextChecked;
+        const synced = this.syncAncestorTaskStates(node.id, false);
+        ancestorChanges = synced.changes;
       });
-      this.notifyPureTasksCompletions([{ title: node.text, completed: nextChecked }]);
+      this.notifyPureTasksCompletions([
+        { title: node.text, completed: nextChecked },
+        ...ancestorChanges
+      ]);
     }
   }
 
@@ -1465,6 +1517,8 @@ export class PureNodeView extends TextFileView {
 
   private showMenuAt(menu: Menu, x: number, y: number): void {
     this.clearLongPress();
+    this.activeTouchPointers.clear();
+    this.pinchState = null;
     const now = Date.now();
     // Prevent iPadOS double-fire (long-press timer + native contextmenu)
     if (this.activeMenu && now - this.lastMenuOpenTime < 650) {
@@ -3664,7 +3718,7 @@ export class PureNodeView extends TextFileView {
             dropWorldX: (e.clientX - stageRect.left - this.panX) / this.zoom,
             dropWorldY: (e.clientY - stageRect.top - this.panY) / this.zoom
           };
-          this.stageEl.setPointerCapture(e.pointerId);
+          this.safeSetPointerCapture(this.stageEl, e.pointerId);
         };
       };
 
@@ -3727,7 +3781,7 @@ export class PureNodeView extends TextFileView {
             targets,
             moved: false
           };
-          this.stageEl.setPointerCapture(e.pointerId);
+          this.safeSetPointerCapture(this.stageEl, e.pointerId);
         };
         resizeHandle.ondblclick = (e) => {
           e.stopPropagation();
@@ -3826,7 +3880,7 @@ export class PureNodeView extends TextFileView {
     }
   }
 
-  private toggleAllDescendantTasks(node: MindNode): string[] {
+  private toggleAllDescendantTasks(node: MindNode, markCompletingForFade = false): string[] {
     const { total, done } = this.getDescendantTaskStats(node);
     const nextVal = done < total;
     const changes: Array<{ title: string; completed: boolean }> = [];
@@ -3847,6 +3901,9 @@ export class PureNodeView extends TextFileView {
       }
     };
     walk(node);
+    const synced = this.syncAncestorTaskStates(node.id, markCompletingForFade);
+    changes.push(...synced.changes);
+    newlyCompletedIds.push(...synced.newlyCompletedIds);
     if (changes.length > 0) {
       this.notifyPureTasksCompletions(changes);
     }
@@ -3872,7 +3929,7 @@ export class PureNodeView extends TextFileView {
       }
       let newlyCompleted: string[] = [];
       this.commitChange(() => {
-        newlyCompleted = this.toggleAllDescendantTasks(node);
+        newlyCompleted = this.toggleAllDescendantTasks(node, true);
       });
       this.scheduleCompletedNodeFade(newlyCompleted);
     } else {
@@ -3882,7 +3939,7 @@ export class PureNodeView extends TextFileView {
       };
       clearSubtree(node);
       this.commitChange(() => {
-        this.toggleAllDescendantTasks(node);
+        this.toggleAllDescendantTasks(node, false);
       });
     }
   }
@@ -5828,18 +5885,31 @@ export class PureNodeView extends TextFileView {
     );
 
     // Two-finger pinch-to-zoom (and two-finger pan) on iPad / touch devices
+    const pruneStaleTouchPointers = (now: number) => {
+      for (const [id, pt] of this.activeTouchPointers) {
+        if (now - pt.lastSeen > 1500) {
+          this.activeTouchPointers.delete(id);
+        }
+      }
+      if (this.activeTouchPointers.size < 2) {
+        this.pinchState = null;
+      }
+    };
+
     this.stageEl.addEventListener(
       "pointerdown",
       (e) => {
         if (e.pointerType !== "touch") return;
         if (
           (e.target as HTMLElement | null)?.closest(
-            ".pn-hud, .pn-touch-bar, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+            ".pn-hud, .pn-touch-bar, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle, .pn-ai-bar, .pn-shortcut-bar, .pn-tooltip, .pn-color-popover"
           )
         ) {
           return;
         }
-        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const now = Date.now();
+        pruneStaleTouchPointers(now);
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, lastSeen: now });
         if (this.activeTouchPointers.size === 2) {
           this.clearLongPress();
           this.dragState = null;
@@ -5865,7 +5935,11 @@ export class PureNodeView extends TextFileView {
       (e) => {
         if (e.pointerType !== "touch") return;
         if (!this.activeTouchPointers.has(e.pointerId)) return;
-        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        this.activeTouchPointers.set(e.pointerId, {
+          x: e.clientX,
+          y: e.clientY,
+          lastSeen: Date.now()
+        });
         if (this.pinchState && this.activeTouchPointers.size === 2) {
           e.preventDefault();
           e.stopPropagation();
@@ -5899,8 +5973,58 @@ export class PureNodeView extends TextFileView {
         this.pinchState = null;
       }
     };
-    this.stageEl.addEventListener("pointerup", endTouchPointer, true);
-    this.stageEl.addEventListener("pointercancel", endTouchPointer, true);
+    this.registerDomEvent(window, "pointerup", endTouchPointer, true);
+    this.registerDomEvent(window, "pointercancel", endTouchPointer, true);
+    this.stageEl.addEventListener("lostpointercapture", (e) => {
+      if (e.pointerType === "touch") {
+        endTouchPointer(e);
+      }
+    });
+
+    // iPadOS WebKit safety net: TouchEvent.touches.length is always authoritative,
+    // so stale pointerIds from missed pointerup/pointercancel can never lock the canvas.
+    this.registerDomEvent(
+      this.stageEl,
+      "touchstart",
+      (e: TouchEvent) => {
+        if (e.touches.length <= 1 && this.activeTouchPointers.size > 1) {
+          let newestId: number | null = null;
+          let newestPt: { x: number; y: number; lastSeen: number } | null = null;
+          for (const [id, pt] of this.activeTouchPointers) {
+            if (!newestPt || pt.lastSeen >= newestPt.lastSeen) {
+              newestId = id;
+              newestPt = pt;
+            }
+          }
+          this.activeTouchPointers.clear();
+          if (newestId !== null && newestPt) {
+            this.activeTouchPointers.set(newestId, newestPt);
+          }
+          this.pinchState = null;
+        }
+      },
+      { passive: true, capture: true }
+    );
+    const resetTouchesWhenEmpty = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        this.activeTouchPointers.clear();
+        this.pinchState = null;
+      }
+    };
+    this.registerDomEvent(window, "touchend", resetTouchesWhenEmpty, { passive: true });
+    this.registerDomEvent(window, "touchcancel", resetTouchesWhenEmpty, { passive: true });
+    const resetAllPointerState = () => {
+      this.clearLongPress();
+      this.activeTouchPointers.clear();
+      this.pinchState = null;
+      this.dragState = null;
+    };
+    this.registerDomEvent(window, "blur", resetAllPointerState);
+    this.registerDomEvent(document, "visibilitychange", () => {
+      if (document.hidden) {
+        resetAllPointerState();
+      }
+    });
 
     this.stageEl.oncontextmenu = (e) => {
       if (
@@ -5957,7 +6081,7 @@ export class PureNodeView extends TextFileView {
           startPanY: this.panY
         };
       }
-      this.stageEl.setPointerCapture(e.pointerId);
+      this.safeSetPointerCapture(this.stageEl, e.pointerId);
     };
 
     this.stageEl.onpointermove = (e) => {
@@ -6271,7 +6395,7 @@ export class PureNodeView extends TextFileView {
         this.openNodeContextMenu({ clientX: cx, clientY: cy }, box);
       }, 520);
     }
-    this.stageEl.setPointerCapture(e.pointerId);
+    this.safeSetPointerCapture(this.stageEl, e.pointerId);
   }
 
   private handleNodePointerMove(e: PointerEvent): void {
@@ -6784,6 +6908,14 @@ export class PureNodeView extends TextFileView {
   }
 
   // ==================== CONTEXT MENUS (MAC & IPAD) ====================
+
+  private safeSetPointerCapture(el: HTMLElement, pointerId: number): void {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Ignore WebKit/mobile InvalidStateError if pointer already ended or cancelled
+    }
+  }
 
   private clearLongPress(): void {
     if (this.longPressTimer !== null) {
