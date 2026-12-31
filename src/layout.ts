@@ -1,5 +1,6 @@
 import { LayoutMode, LayoutNodeBox, MindMapDocument, MindNode } from "./types";
 import { ThemeVariant, resolveMapFontStack } from "./themes";
+import { isFullSunShape, isSquareRadialShape } from "./shapes";
 
 const H_GAP = 64;
 const V_GAP = 18;
@@ -35,14 +36,30 @@ function measureWrappedText(
   fallbackCharW: number
 ): { width: number; lines: number } {
   const ctx = getMeasureCtx();
+  // Canvas 2D measureText slightly under-reports DOM glyph widths (kerning, weight,
+  // macOS/iPadOS font smoothing, playful fonts), so apply a 1.08x safety multiplier.
   const measureStr = (s: string): number =>
-    ctx ? ctx.measureText(s).width : s.length * fallbackCharW;
+    ctx ? ctx.measureText(s).width * 1.08 : s.length * fallbackCharW * 1.08;
 
-  if (ctx) ctx.font = font;
+  if (ctx) {
+    // Canvas 2D silently ignores ctx.font if it contains CSS var(...)
+    ctx.font = font.includes("var(") ? font.replace(/var\([^)]+\)/g, "sans-serif") : font;
+  }
 
   const paragraphs = text.split(/\r?\n/);
   let widest = 0;
   let totalLines = 0;
+
+  const commitLine = (line: string) => {
+    const lw = measureStr(line);
+    if (lw > maxWidth) {
+      totalLines += Math.ceil(lw / maxWidth);
+      widest = Math.max(widest, maxWidth);
+    } else {
+      totalLines += 1;
+      widest = Math.max(widest, lw);
+    }
+  };
 
   for (const para of paragraphs) {
     const words = para.trim().split(/\s+/).filter(Boolean);
@@ -55,22 +72,14 @@ function measureWrappedText(
       const candidate = curLine ? `${curLine} ${word}` : word;
       const w = measureStr(candidate);
       if (curLine && w > maxWidth) {
-        widest = Math.max(widest, measureStr(curLine));
-        totalLines += 1;
+        commitLine(curLine);
         curLine = word;
       } else {
         curLine = candidate;
       }
     }
     if (curLine) {
-      const cw = measureStr(curLine);
-      if (cw > maxWidth) {
-        totalLines += Math.ceil(cw / maxWidth);
-        widest = Math.max(widest, maxWidth);
-      } else {
-        totalLines += 1;
-        widest = Math.max(widest, cw);
-      }
+      commitLine(curLine);
     }
   }
 
@@ -108,11 +117,11 @@ export function measureNodeSize(
   const family = cachedFontFamily ?? getInterfaceFontFamily();
   const font = isRoot ? `700 16px ${family}` : `500 13.5px ${family}`;
   const fallbackCharW = isRoot ? 8.8 : 7.3;
-  const lineH = isRoot ? 22 : 19.5;
+  const lineH = isRoot ? 22.5 : 20.5;
   const padX = isRoot ? 30 : isMain ? 24 : 20;
-  const padY = isRoot ? 15 : isMain ? 12 : 10;
+  const padY = isRoot ? 16 : 14;
   const extraTask =
-    !node.style.hideTaskIndicator && (node.isTask || hasDescendantTasks(node)) ? 24 : 0;
+    !node.style.hideTaskIndicator && (node.isTask || hasDescendantTasks(node)) ? 26 : 0;
   const maxTextW = isRoot ? 250 : 220;
 
   const measured = measureWrappedText(plain, font, maxTextW, fallbackCharW);
@@ -134,9 +143,9 @@ export function measureNodeSize(
     width = Math.round(Math.max(isRoot ? 56 : 44, stickerSize + iconPadX + extraTask + extraWidth));
     height = Math.round(Math.max(isRoot ? 52 : 40, stickerSize + iconPadY + tagBonus));
   } else {
-    // Add tiny 4px safety buffer so subpixel font variance never triggers unexpected wrap
-    width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + extraWidth + 4));
-    height = Math.round(Math.max(isRoot ? 40 : 30, measured.lines * lineH + padY + tagBonus));
+    // Generous horizontal buffer prevents unexpected extra DOM line-wraps near maxTextW
+    width = Math.round(Math.max(isRoot ? 96 : 62, measured.width + padX + extraTask + extraWidth + 12));
+    height = Math.round(Math.max(isRoot ? 40 : 32, measured.lines * lineH + padY + tagBonus));
 
     if (sticker && sticker.value.trim().length > 0) {
       const stickerSize = Math.max(14, Math.min(84, sticker.size ?? (sticker.type === "emoji" ? 28 : 24)));
@@ -156,7 +165,7 @@ export function measureNodeSize(
   if (node.style.customWidth || node.style.customHeight) {
     const cw = Math.round(Math.max(56, node.style.customWidth ?? width));
     const ch = Math.round(Math.max(30, node.style.customHeight ?? height));
-    if (effShape === "circle" || effShape === "star") {
+    if (effShape && isSquareRadialShape(effShape)) {
       const d = Math.max(cw, ch);
       return { width: d, height: d };
     }
@@ -166,6 +175,153 @@ export function measureNodeSize(
   if (effShape === "circle") {
     const d = Math.round(Math.max(width + 12, height + 16, isRoot ? 112 : 76));
     return { width: d, height: d };
+  }
+  if (effShape === "pentagon") {
+    const d = Math.round(Math.max(width * 1.38 + 24, height * 1.65 + 24, isRoot ? 132 : 96));
+    return { width: d, height: d };
+  }
+  if (effShape === "triangle") {
+    return {
+      width: Math.round(Math.max(width * 1.68 + 38, isRoot ? 156 : 118)),
+      height: Math.round(Math.max(height * 2.15 + 34, isRoot ? 118 : 88))
+    };
+  }
+  if (effShape === "right-triangle") {
+    return {
+      width: Math.round(Math.max(width * 1.78 + 40, isRoot ? 164 : 126)),
+      height: Math.round(Math.max(height * 2.15 + 34, isRoot ? 118 : 88))
+    };
+  }
+  if (effShape === "parallelogram") {
+    return {
+      width: Math.round(Math.max(width + 42, isRoot ? 138 : 104)),
+      height: Math.round(Math.max(height + 10, isRoot ? 52 : 38))
+    };
+  }
+  if (effShape === "arrow-right") {
+    return {
+      width: Math.round(Math.max(width * 1.36 + 44, isRoot ? 168 : 132)),
+      height: Math.round(Math.max(height * 1.75 + 22, isRoot ? 80 : 62))
+    };
+  }
+  if (effShape === "arrow-double") {
+    return {
+      width: Math.round(Math.max(width * 1.5 + 56, isRoot ? 182 : 144)),
+      height: Math.round(Math.max(height * 1.75 + 22, isRoot ? 80 : 62))
+    };
+  }
+  if (effShape === "callout-oval") {
+    return {
+      width: Math.round(Math.max(width + 34, isRoot ? 136 : 104)),
+      height: Math.round(Math.max(height + 30, isRoot ? 78 : 60))
+    };
+  }
+  if (effShape === "callout-rect") {
+    return {
+      width: Math.round(Math.max(width + 36, isRoot ? 136 : 104)),
+      height: Math.round(Math.max(height + 16, isRoot ? 60 : 44))
+    };
+  }
+  if (effShape && isFullSunShape(effShape)) {
+    // Size the inner center disc (~54% of outer diameter) to comfortably enclose text/icon
+    const discD = Math.max(width + 16, height + 18, isRoot ? 104 : 74);
+    const d = Math.round(discD / 0.54);
+    return { width: d, height: d };
+  }
+  if (effShape === "star-badge") {
+    const d = Math.round(Math.max(width * 1.65 + 26, height * 2.1 + 26, isRoot ? 156 : 112));
+    return { width: d, height: d };
+  }
+  if (effShape === "moon-clouds") {
+    return {
+      width: Math.round(Math.max(width + 44, isRoot ? 186 : 146)),
+      height: Math.round(Math.max(height + 86, isRoot ? 136 : 112))
+    };
+  }
+  if (effShape === "sun-sunrise") {
+    return {
+      width: Math.round(Math.max(width * 1.52 + 32, isRoot ? 168 : 122)),
+      height: Math.round(Math.max(height * 1.7 + 26, isRoot ? 112 : 84))
+    };
+  }
+  if (effShape === "space-star-rounded") {
+    const innerW = Math.max(28, width - (isRoot ? 14 : 10));
+    const innerH = Math.max(18, height - (isRoot ? 12 : 8));
+    const d = Math.round(
+      Math.max(innerW * 1.44 + innerH * 1.85, height * 2.25, isRoot ? 140 : 98)
+    );
+    return { width: d, height: d };
+  }
+  if (effShape === "space-star-6" || effShape === "space-starburst") {
+    const discD = Math.max(width + 14, height + 18, isRoot ? 104 : 74);
+    const d = Math.round(discD / 0.6);
+    return { width: d, height: d };
+  }
+  if (effShape === "space-orbit" || effShape === "space-solar") {
+    return {
+      width: Math.round(Math.max(width * 1.6 + 56, isRoot ? 196 : 154)),
+      height: Math.round(Math.max(height * 2.25 + 48, isRoot ? 132 : 104))
+    };
+  }
+  if (effShape === "space-sparkle") {
+    const d = Math.round(Math.max(width * 1.65 + 24, height * 2.1 + 24, isRoot ? 146 : 104));
+    return { width: d, height: d };
+  }
+  if (effShape === "space-planet") {
+    const discD = Math.max(width + 16, height + 20, isRoot ? 106 : 76);
+    return {
+      width: Math.round(discD * 1.85),
+      height: Math.round(discD * 1.2)
+    };
+  }
+  if (effShape === "space-rocket") {
+    const rw = Math.round(Math.max(width * 1.68 + 58, isRoot ? 228 : 188));
+    const rh = Math.round(Math.max(height * 3.1 + 116, rw * 1.04, isRoot ? 242 : 204));
+    return { width: rw, height: rh };
+  }
+  if (effShape === "space-ufo" || effShape === "space-saucer") {
+    return {
+      width: Math.round(Math.max(width * 2.2 + 58, isRoot ? 226 : 184)),
+      height: Math.round(Math.max(height * 2.35 + 56, isRoot ? 148 : 122))
+    };
+  }
+  if (effShape === "space-alien") {
+    return {
+      width: Math.round(Math.max(width * 1.18 + 26, isRoot ? 118 : 88)),
+      height: Math.round(Math.max(height * 2.18 + 54, isRoot ? 162 : 124))
+    };
+  }
+  if (effShape === "sign-stop") {
+    const d = Math.round(Math.max(width + 28, height + 28, isRoot ? 128 : 96));
+    return { width: d, height: d };
+  }
+  if (effShape === "sign-yield") {
+    return {
+      width: Math.round(Math.max(width * 2.5 + 64, isRoot ? 214 : 176)),
+      height: Math.round(Math.max(height * 2.35 + 48, isRoot ? 154 : 124))
+    };
+  }
+  if (effShape === "sign-warning") {
+    return {
+      width: Math.round(Math.max(width * 1.65 + 44, isRoot ? 174 : 136)),
+      height: Math.round(Math.max(height * 2.0 + 40, isRoot ? 128 : 98))
+    };
+  }
+  if (effShape === "sign-route" || effShape === "sign-interstate") {
+    return {
+      width: Math.round(Math.max(width * 2.15 + 62, isRoot ? 206 : 170)),
+      height: Math.round(Math.max(height * 2.2 + 54, isRoot ? 152 : 122))
+    };
+  }
+  if (effShape === "sign-post-right" || effShape === "sign-banner" || effShape === "sign-crossroad") {
+    return {
+      width: Math.round(Math.max(width * 1.38 + 44, isRoot ? 178 : 140)),
+      height: Math.round(Math.max(height * 2.0 + 42, isRoot ? 122 : 96))
+    };
+  }
+  if (effShape === "sign-post-left") {
+    width += 30;
+    height += 10;
   }
   if (effShape === "star") {
     // Classic 5-point pentagram star (innerR = 0.381966 * outerR) with text centered
@@ -192,8 +348,10 @@ export function measureNodeSize(
     return { width: d, height: d };
   }
   if (effShape === "cloud") {
-    width += 18;
-    height += 16;
+    width = Math.round(Math.max(width + 42, isRoot ? 144 : 118));
+    height = Math.round(
+      Math.max(height * 1.7 + 16, Math.min(width * 0.52, 112), isRoot ? 78 : 66)
+    );
   }
 
   return { width, height };

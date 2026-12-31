@@ -1,4 +1,4 @@
-import { Menu, MenuItem, Modal, Notice, TFile, TextFileView, WorkspaceLeaf, setIcon } from "obsidian";
+import { Menu, Notice, TFile, TextFileView, WorkspaceLeaf, setIcon } from "obsidian";
 import type PureNodePlugin from "./main";
 import {
   BorderWeight,
@@ -31,14 +31,18 @@ import {
 } from "./layout";
 import {
   NODE_SHAPES,
+  SHAPE_FAMILIES,
   appendLayoutIconSvg,
   buildBranchPath,
   buildConnectionPath,
   buildHorizontalOrthogonalBranchPath,
-  buildNodeShapePath,
+  buildNodeShapeSpec,
   buildOrthogonalBranchPath,
   buildOrthogonalConnectionPath,
-  appendShapePreviewSvg
+  appendShapePreviewSvg,
+  getShapeFamily,
+  isFullSunShape,
+  isLineShape
 } from "./shapes";
 import { MAP_FONTS, THEMES, getThemeVariant, resolveMapFontStack } from "./themes";
 import { HistoryStack } from "./history";
@@ -50,7 +54,7 @@ import {
   runMindMapAiPrompt
 } from "./ai";
 import { MIND_MAP_AI_SKILLS, PureNodeAiModal } from "./aiModal";
-import { DEFAULT_AI_MODELS } from "./types";
+import { DEFAULT_AI_MODELS, ShapeFamilyId } from "./types";
 import { NodeIconModal } from "./iconModal";
 
 export const VIEW_TYPE_PURE_NODE = "pure-node-view";
@@ -111,9 +115,8 @@ export class PureNodeView extends TextFileView {
   private themeDropdownOpen = false;
   private fontDropdownOpen = false;
   private shapeDropdownOpen = false;
+  private activeShapeFamily: ShapeFamilyId | null = null;
   private stickerDropdownOpen = false;
-  private mapAdvancedOpen = false;
-  private nodeAdvancedOpen = false;
   private viewPopoverTab: "map" | "node" = "map";
   private expandedOverrideIds = new Set<string>();
   private connectSourceId: string | null = null;
@@ -202,6 +205,7 @@ export class PureNodeView extends TextFileView {
         curClientX: number;
         curClientY: number;
         additive: boolean;
+        toggleMode: boolean;
         marqueeEl: HTMLDivElement;
       }
     | {
@@ -229,8 +233,6 @@ export class PureNodeView extends TextFileView {
   private tooltipHideTimer: number | null = null;
   private activeMenu: Menu | null = null;
   private lastMenuOpenTime = 0;
-  private displayPopoverEl: HTMLDivElement | null = null;
-  private displayPopoverCleanup: (() => void) | null = null;
   private activeTouchPointers = new Map<number, { x: number; y: number; lastSeen: number }>();
   private pinchState: {
     startDist: number;
@@ -341,7 +343,7 @@ export class PureNodeView extends TextFileView {
 
   public async onOpen(): Promise<void> {
     this.contentEl.empty();
-    this.contentEl.addClass("pure-node-view-container");
+    this.contentEl.addClass("pure-node-view-container", "brazzai-scope");
 
     // Prevent Obsidian Mobile's workspace horizontal swipe gesture from opening
     // the left/right sidebars anywhere inside the Pure Node view.
@@ -484,7 +486,6 @@ export class PureNodeView extends TextFileView {
   public async onClose(): Promise<void> {
     this.clearAllCompletingFades();
     this.setImmersiveMode(false);
-    this.closeDisplayPopover();
     this.hideTooltip();
     if (this.bodyThemeObserver) {
       this.bodyThemeObserver.disconnect();
@@ -2113,26 +2114,11 @@ export class PureNodeView extends TextFileView {
       };
     }
 
-    const mapGearBtn = footerBar.createEl("button", {
-      cls: `pn-pop-gear-btn ${this.mapAdvancedOpen ? "is-active" : ""}`,
-      attr: {
-        type: "button",
-        "aria-expanded": String(this.mapAdvancedOpen)
-      }
-    });
-    this.attachTooltip(mapGearBtn, "Advanced map settings");
-    setIcon(mapGearBtn, "more-horizontal");
-    mapGearBtn.onclick = (e) => {
-      e.stopPropagation();
-      this.mapAdvancedOpen = !this.mapAdvancedOpen;
-      this.renderViewPopover();
-    };
+    // Canvas & Display section (always visible, no hidden drawer)
+    const drawer = this.viewPopoverEl.createDiv({ cls: "pn-pop-section" });
+    drawer.createDiv({ cls: "pn-pop-section-heading", text: "Canvas & Display" });
 
-    // Slide-out Advanced Map Drawer
-    if (this.mapAdvancedOpen) {
-      const drawer = this.viewPopoverEl.createDiv({ cls: "pn-pop-advanced-drawer" });
-
-      const activeTheme = getThemeVariant(this.doc.theme, this.isDarkMode());
+    const activeTheme = getThemeVariant(this.doc.theme, this.isDarkMode());
       const bgRow = drawer.createDiv({ cls: "pn-pop-row" });
       bgRow.createSpan({ cls: "pn-pop-label", text: "Canvas Color" });
       const bgControls = bgRow.createDiv({ cls: "pn-color-row-ctrl" });
@@ -2363,44 +2349,6 @@ export class PureNodeView extends TextFileView {
           this.renderViewPopover();
         };
       }
-
-      drawer.createDiv({ cls: "pn-pop-divider" });
-
-      const allSelected = this.boxes.length > 0 && this.selectedNodeIds.size === this.boxes.length;
-      const advActRow = drawer.createDiv({ cls: "pn-pop-row" });
-      advActRow.createSpan({ cls: "pn-pop-label", text: "Actions" });
-      const advActSeg = advActRow.createDiv({ cls: "pn-depth-seg" });
-
-      const selAllBtn = advActSeg.createEl("button", {
-        cls: `pn-depth-btn ${allSelected ? "is-active" : ""}`,
-        text: allSelected ? "Clear" : "Select All",
-        attr: { type: "button", title: "Select all nodes (Cmd+A)" }
-      });
-      selAllBtn.onclick = () => {
-        if (allSelected) {
-          this.selectOnly(null);
-          this.renderAll();
-        } else {
-          this.selectAllNodes();
-        }
-      };
-
-      const undoAdvBtn = advActSeg.createEl("button", {
-        cls: "pn-depth-btn",
-        text: "Undo",
-        attr: { type: "button", title: "Undo (Cmd+Z)" }
-      });
-      undoAdvBtn.disabled = !this.history.canUndo();
-      undoAdvBtn.onclick = () => this.undo();
-
-      const redoAdvBtn = advActSeg.createEl("button", {
-        cls: "pn-depth-btn",
-        text: "Redo",
-        attr: { type: "button", title: "Redo (Cmd+Shift+Z)" }
-      });
-      redoAdvBtn.disabled = !this.history.canRedo();
-      redoAdvBtn.onclick = () => this.redo();
-    }
   }
 
   private renderConnectBanner(): void {
@@ -2621,14 +2569,46 @@ export class PureNodeView extends TextFileView {
     this.svgEl.appendChild(connectionsGroup);
     this.svgEl.appendChild(shapesGroup);
 
-    const horizAnchorHalfW = (sh: NodeShape, w: number): number => {
-      if (sh === "star") return w * 0.16;
+    const horizAnchorHalfW = (sh: NodeShape, w: number, side: "left" | "right" = "left"): number => {
+      if (sh === "star" || sh === "space-star-rounded") return w * 0.16;
+      if (sh === "star-badge") return w * 0.48;
       if (sh === "honeycomb") return w * 0.42;
+      if (isFullSunShape(sh)) return w * 0.5;
+      if (sh === "moon-clouds") return w * 0.24;
+      if (sh === "space-orbit") return w * 0.46;
+      if (sh === "space-planet") return w * 0.33;
+      if (sh === "space-solar") return w * 0.37;
+      if (sh === "space-saucer") return w * 0.23;
+      if (sh === "space-ufo") return w * 0.21;
+      if (sh === "space-rocket") return w * 0.22;
+      if (sh === "space-alien") return w * 0.38;
+      if (sh === "triangle") return w * 0.23;
+      if (sh === "right-triangle") return side === "right" ? -w * 0.015 : w * 0.48;
+      if (sh === "pentagon") return w * 0.41;
+      if (sh === "parallelogram") return w * 0.42;
+      if (sh === "arrow-right" || sh === "arrow-double" || sh === "callout-oval" || sh === "callout-rect") return w * 0.48;
+      if (sh === "space-sparkle") return w * 0.44;
+      if (sh === "space-star-6" || sh === "space-starburst") return w * 0.48;
+      if (sh === "sign-stop") return w * 0.44;
+      if (sh === "sign-warning") return w * 0.305;
+      if (sh === "sign-yield") return w * 0.175;
+      if (sh === "sign-interstate") return w * 0.24;
+      if (sh === "sign-route") return w * 0.21;
+      if (sh === "sign-post-right") return w * 0.365;
+      if (sh === "sign-banner") return w * 0.385;
+      if (sh === "sign-crossroad") return w * 0.345;
       if (sh === "circle" || sh === "diamond" || sh === "cloud") return w * 0.48;
       return w * 0.5;
     };
     const vertAnchorHalfH = (sh: NodeShape, h: number): number => {
-      if (sh === "star") return h * 0.25;
+      if (sh === "star" || sh === "space-star-rounded") return h * 0.25;
+      if (isFullSunShape(sh)) return h * 0.5;
+      if (sh === "sign-stop") return h * 0.46;
+      if (sh === "sign-warning") return h * 0.42;
+      if (sh === "sign-yield") return h * 0.37;
+      if (sh === "sign-interstate" || sh === "sign-route") return h * 0.39;
+      if (sh === "sign-post-right" || sh === "sign-crossroad") return h * 0.36;
+      if (sh === "sign-banner") return h * 0.26;
       return h * 0.48;
     };
 
@@ -2973,15 +2953,15 @@ export class PureNodeView extends TextFileView {
           y2 = box.y - vertAnchorHalfH(childShape, box.height);
         } else if (this.doc.layout !== "radial") {
           const goesRight = box.x >= parentBox.x;
-          const pHalf = horizAnchorHalfW(parentShape, parentBox.width);
-          const cHalf = horizAnchorHalfW(childShape, box.width);
+          const pHalf = horizAnchorHalfW(parentShape, parentBox.width, goesRight ? "right" : "left");
+          const cHalf = horizAnchorHalfW(childShape, box.width, goesRight ? "left" : "right");
           x1 = goesRight ? parentBox.x + pHalf : parentBox.x - pHalf;
           x2 = goesRight ? box.x - cHalf : box.x + cHalf;
-          if (parentShape === "line") {
+          if (isLineShape(parentShape)) {
             y1 = parentBox.y + parentBox.height / 2 - 1;
             x1 = goesRight ? x1 - 0.5 : x1 + 0.5;
           }
-          if (childShape === "line") {
+          if (isLineShape(childShape)) {
             y2 = box.y + box.height / 2 - 1;
             x2 = goesRight ? x2 + 0.5 : x2 - 0.5;
           }
@@ -2999,8 +2979,8 @@ export class PureNodeView extends TextFileView {
           lineStyle,
           box.depth,
           branchVertical,
-          parentShape === "line" ? resolveLineWidth(parentBox.node) : undefined,
-          childShape === "line" ? resolveLineWidth(box.node) : undefined
+          isLineShape(parentShape) ? resolveLineWidth(parentBox.node) : undefined,
+          isLineShape(childShape) ? resolveLineWidth(box.node) : undefined
         );
         const pathEl = document.createElementNS(SVG_NS, "path");
         pathEl.setAttribute("d", branch.d);
@@ -3108,8 +3088,9 @@ export class PureNodeView extends TextFileView {
         (box.node.style.fillColor || isRoot ? "solid" : "none");
       const baseFillTint =
         box.node.style.fillColor || (isRoot ? theme.rootFill : box.color);
+      const isLine = isLineShape(shape);
       const fill =
-        shape === "line"
+        isLine
           ? "none"
           : fillMode === "none"
             ? theme.nodeFill
@@ -3118,13 +3099,13 @@ export class PureNodeView extends TextFileView {
               : baseFillTint;
       const baseStroke =
         box.node.style.borderColor || (isRoot ? theme.rootBorder : box.color);
-      const hideBorder = Boolean(box.node.style.hideBorder) && shape !== "line";
+      const hideBorder = Boolean(box.node.style.hideBorder) && !isLine;
       const stroke = hideBorder && !isSelected ? "none" : baseStroke;
       const canvasBg = this.doc.backgroundColor || theme.canvasBg;
-      const surfaceColor = shape === "line" ? canvasBg : fill;
+      const surfaceColor = isLine ? canvasBg : fill;
       const isDarkSurface = this.getAutoContrastTextColor(surfaceColor) === "#ffffff";
       const autoTextColor =
-        shape !== "line" && fillMode === "solid"
+        !isLine && fillMode === "solid"
           ? this.getAutoContrastTextColor(fill)
           : theme.nodeText;
       const textColor = box.node.style.textColor || autoTextColor;
@@ -3140,11 +3121,13 @@ export class PureNodeView extends TextFileView {
       );
       if (isDimmed) g.setAttribute("opacity", "0.2");
 
-      const shapeD = buildNodeShapePath(shape, box.width, box.height);
+      const shapeSpec = buildNodeShapeSpec(shape, box.width, box.height);
+      const shapeD = shapeSpec.bodyPath;
       const shapePaths: SVGPathElement[] = [];
+      const accentPathEls: SVGPathElement[] = [];
 
       // Optional concentric Halo Ring highlight behind key nodes
-      if (box.node.style.halo && shape !== "line") {
+      if (box.node.style.halo && !isLine) {
         const haloColor =
           box.node.style.fillColor ||
           box.node.style.branchColor ||
@@ -3172,13 +3155,25 @@ export class PureNodeView extends TextFileView {
         shapePaths.push(gapRing);
       }
 
+      const isLabelBelowShape = shape === "moon-clouds";
+
       const shapePath = document.createElementNS(SVG_NS, "path");
       shapePath.setAttribute("d", shapeD);
       shapePaths.push(shapePath);
-      shapePath.setAttribute("fill", fill);
-      shapePath.setAttribute("stroke", stroke);
-      if (shape === "line") {
+      shapePath.setAttribute(
+        "fill",
+        isLabelBelowShape
+          ? "transparent"
+          : shapeSpec.noBodyStroke && fillMode === "none"
+            ? "none"
+            : fill
+      );
+      shapePath.setAttribute("stroke", shapeSpec.noBodyStroke && !isSelected ? "none" : stroke);
+      if (isLine) {
         shapePath.setAttribute("stroke-linecap", "round");
+        if (shape === "line-dashed") {
+          shapePath.setAttribute("stroke-dasharray", "6 5");
+        }
       }
       const effBorderWeight: BorderWeight =
         box.node.style.borderWeight ?? this.doc.borderWeight ?? "normal";
@@ -3203,31 +3198,117 @@ export class PureNodeView extends TextFileView {
               : "1.8";
       const selectedStrokeWidth =
         effBorderWeight === "bold" ? "3.6" : effBorderWeight === "thin" ? "2.4" : "3";
-      shapePath.setAttribute(
-        "stroke-width",
-        hideBorder && !isSelected
+      const effStrokeWidthNum = Number(
+        (hideBorder || shapeSpec.noBodyStroke) && !isSelected
           ? "0"
           : isSelected
             ? selectedStrokeWidth
-            : shape === "line"
+            : isLine
               ? lineStrokeWidth
               : shapeStrokeWidth
       );
+      shapePath.setAttribute("stroke-width", String(effStrokeWidthNum));
       shapePath.setAttribute("class", `pn-node-shape ${isSelected ? "is-selected" : ""}`);
-      if (shadowFilterId && shape !== "line") {
+      if (shadowFilterId && !isLine && !shapeSpec.noBodyStroke) {
         shapePath.setAttribute("filter", `url(#${shadowFilterId})`);
       }
+      const makeAccentEl = (acc: NonNullable<typeof shapeSpec.accentPaths>[number]) => {
+        const rayColor = fillMode === "solid" ? fill : baseStroke;
+        const frameColor = fillMode === "solid" ? autoTextColor : baseStroke;
+        const cutColor = fillMode === "solid" ? theme.nodeFill : theme.nodeFill;
+        const baseAccWidth = Math.max(1.2, effStrokeWidthNum || Number(shapeStrokeWidth));
+        const accEl = document.createElementNS(SVG_NS, "path");
+        accEl.setAttribute("d", acc.d);
+        accEl.setAttribute("class", "pn-node-shape-accent");
+        if (acc.opacity !== undefined) accEl.setAttribute("opacity", String(acc.opacity));
+        if (acc.dashArray) accEl.setAttribute("stroke-dasharray", acc.dashArray);
+        if (acc.kind === "fill") {
+          accEl.setAttribute("fill", rayColor);
+          accEl.setAttribute("stroke", "none");
+        } else if (acc.kind === "inner-fill") {
+          accEl.setAttribute("fill", frameColor);
+          accEl.setAttribute("stroke", "none");
+        } else if (acc.kind === "cutout") {
+          accEl.setAttribute("fill", cutColor);
+          accEl.setAttribute("stroke", "none");
+        } else if (acc.kind === "cutout-stroke") {
+          accEl.setAttribute("fill", "none");
+          accEl.setAttribute("stroke", cutColor);
+          accEl.setAttribute("stroke-width", String(baseAccWidth * (acc.strokeWidthScale ?? 0.85)));
+          accEl.setAttribute("stroke-linecap", "round");
+          accEl.setAttribute("stroke-linejoin", "round");
+        } else if (acc.kind === "body-fill") {
+          accEl.setAttribute("fill", fillMode === "solid" ? theme.nodeFill : fill);
+          accEl.setAttribute("stroke", rayColor);
+          accEl.setAttribute("stroke-width", String(baseAccWidth * (acc.strokeWidthScale ?? 1.0)));
+          accEl.setAttribute("stroke-linejoin", "round");
+          accEl.setAttribute("stroke-linecap", "round");
+        } else if (acc.kind === "inner-frame") {
+          accEl.setAttribute("fill", "none");
+          accEl.setAttribute("stroke", frameColor);
+          accEl.setAttribute("stroke-opacity", fillMode === "solid" ? "0.85" : "0.75");
+          accEl.setAttribute("stroke-width", String(baseAccWidth * (acc.strokeWidthScale ?? 0.75)));
+          accEl.setAttribute("stroke-linejoin", "round");
+          accEl.setAttribute("stroke-linecap", "round");
+        } else {
+          accEl.setAttribute("fill", "none");
+          accEl.setAttribute("stroke", rayColor);
+          accEl.setAttribute("stroke-width", String(baseAccWidth * (acc.strokeWidthScale ?? 0.9)));
+          accEl.setAttribute("stroke-linecap", "round");
+          accEl.setAttribute("stroke-linejoin", "round");
+        }
+        return accEl;
+      };
+
+      if (shapeSpec.accentPaths && shapeSpec.accentPaths.length > 0) {
+        for (const acc of shapeSpec.accentPaths) {
+          if (acc.behind) {
+            const accEl = makeAccentEl(acc);
+            g.appendChild(accEl);
+            accentPathEls.push(accEl);
+          }
+        }
+      }
+
       g.appendChild(shapePath);
+
+      if (shapeSpec.accentPaths && shapeSpec.accentPaths.length > 0) {
+        for (const acc of shapeSpec.accentPaths) {
+          if (!acc.behind) {
+            const accEl = makeAccentEl(acc);
+            g.appendChild(accEl);
+            accentPathEls.push(accEl);
+          }
+        }
+      }
       shapesGroup.appendChild(g);
 
       // HTML Node Overlay
       const isFilledNode =
-        shape !== "line" && fillMode === "solid" && !this.isNearWhiteHex(fill);
+        !isLine && fillMode === "solid" && !this.isNearWhiteHex(fill);
       const isDarkFill = isDarkSurface;
+      const shapeTextCls =
+        shape === "star" || shape === "space-star-rounded"
+          ? "is-shape-star"
+          : shape === "sun-sunrise"
+            ? "is-shape-sunrise"
+            : shape === "sign-yield"
+              ? "is-shape-yield"
+              : shape === "sign-interstate"
+                ? "is-shape-interstate"
+                : shape === "space-alien"
+                  ? "is-shape-alien"
+                  : shape === "space-planet"
+                    ? "is-shape-planet"
+                    : shape === "space-ufo"
+                    ? "is-shape-ufo"
+                    : shape === "space-rocket"
+                      ? "is-shape-rocket"
+                      : "";
       const nodeEl = this.htmlLayerEl.createDiv({
         cls: `pn-node ${isRoot ? "is-root" : ""} ${isSelected ? "is-selected" : ""} ${
           isDimmed ? "is-dimmed" : ""
-        } ${isFadingOut ? "is-completing-fade" : ""} ${shape === "star" ? "is-shape-star" : ""} ${
+        } ${isFadingOut ? "is-completing-fade" : ""} ${shapeTextCls} ${
           isFilledNode ? "is-filled" : ""
         } ${isDarkFill ? "is-dark-fill" : ""}`
       });
@@ -3236,9 +3317,219 @@ export class PureNodeView extends TextFileView {
       nodeEl.style.top = `${box.y - box.height / 2}px`;
       nodeEl.style.width = `${box.width}px`;
       nodeEl.style.height = `${box.height}px`;
-      nodeEl.style.color = textColor;
-      if (shape === "star") {
-        nodeEl.style.paddingBottom = `${Math.round(box.height * 0.10)}px`;
+      const effTextColor =
+        box.node.style.textColor ||
+        (shape === "star-badge" || isLabelBelowShape
+          ? theme.nodeText
+          : textColor);
+      nodeEl.style.color = effTextColor;
+      if (isFullSunShape(shape)) {
+        const px = Math.round(box.width * 0.25);
+        const py = Math.round(box.height * 0.24);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "circle" || shape === "hexagon" || shape === "honeycomb" || shape === "octagon" || shape === "sign-stop") {
+        const px = Math.round(box.width * 0.12);
+        const py = Math.round(box.height * 0.1);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "oval") {
+        const px = Math.round(box.width * 0.11);
+        nodeEl.setCssStyles({ paddingLeft: `${px}px`, paddingRight: `${px}px` });
+      } else if (shape === "diamond" || shape === "sign-warning") {
+        const px = Math.round(box.width * 0.2);
+        const py = Math.round(box.height * 0.16);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "cloud") {
+        const px = Math.round(box.width * 0.11);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.24)}px`
+        });
+      } else if (shape === "star" || shape === "space-star-rounded") {
+        const px = Math.round(box.width * 0.22);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.15)}px`
+        });
+      } else if (shape === "star-badge") {
+        const px = Math.round(box.width * 0.25);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.12)}px`
+        });
+      } else if (shape === "pentagon") {
+        const px = Math.round(box.width * 0.16);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.18)}px`,
+          paddingBottom: `${Math.round(box.height * 0.1)}px`
+        });
+      } else if (shape === "triangle") {
+        const px = Math.round(box.width * 0.2);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.34)}px`,
+          paddingBottom: `${Math.round(box.height * 0.06)}px`
+        });
+      } else if (shape === "right-triangle") {
+        nodeEl.setCssStyles({
+          paddingLeft: `${Math.round(box.width * 0.08)}px`,
+          paddingRight: `${Math.round(box.width * 0.34)}px`,
+          paddingTop: `${Math.round(box.height * 0.36)}px`,
+          paddingBottom: `${Math.round(box.height * 0.06)}px`
+        });
+      } else if (shape === "parallelogram") {
+        const px = Math.round(box.width * 0.16);
+        nodeEl.setCssStyles({ paddingLeft: `${px}px`, paddingRight: `${px}px` });
+      } else if (shape === "arrow-right") {
+        const py = Math.round(box.height * 0.18);
+        nodeEl.setCssStyles({
+          paddingLeft: `${Math.round(box.width * 0.08)}px`,
+          paddingRight: `${Math.round(box.width * 0.24)}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "arrow-double") {
+        const px = Math.round(box.width * 0.2);
+        const py = Math.round(box.height * 0.18);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "callout-oval") {
+        const px = Math.round(box.width * 0.13);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.16)}px`
+        });
+      } else if (shape === "callout-rect") {
+        nodeEl.setCssStyles({
+          paddingLeft: `${Math.round(box.width * 0.16)}px`,
+          paddingRight: `${Math.round(box.width * 0.08)}px`
+        });
+      } else if (isLabelBelowShape) {
+        const px = Math.round(box.width * 0.06);
+        nodeEl.setCssStyles({
+          justifyContent: "flex-end",
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.06)}px`
+        });
+      } else if (shape === "sun-sunrise") {
+        const px = Math.round(box.width * 0.14);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.3)}px`
+        });
+      } else if (shape === "sign-yield") {
+        const px = Math.round(box.width * 0.22);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.28)}px`
+        });
+      } else if (shape === "sign-interstate") {
+        const px = Math.round(box.width * 0.14);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.26)}px`
+        });
+      } else if (shape === "sign-route") {
+        const px = Math.round(box.width * 0.15);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.14)}px`
+        });
+      } else if (shape === "sign-post-right" || shape === "sign-crossroad") {
+        nodeEl.setCssStyles({
+          paddingLeft: `${Math.round(box.width * 0.14)}px`,
+          paddingRight: `${Math.round(box.width * 0.16)}px`,
+          ...(shape === "sign-crossroad"
+            ? { paddingTop: `${Math.round(box.height * 0.1)}px` }
+            : {})
+        });
+      } else if (shape === "sign-banner") {
+        const px = Math.round(box.width * 0.08);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${Math.round(box.height * 0.14)}px`
+        });
+      } else if (shape === "space-planet") {
+        const px = Math.round(box.width * 0.25);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingBottom: `${Math.round(box.height * 0.12)}px`
+        });
+      } else if (
+        shape === "space-orbit" ||
+        shape === "space-solar"
+      ) {
+        const px = Math.round(box.width * 0.22);
+        const py = Math.round(box.height * 0.2);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: `${py}px`,
+          paddingBottom: `${py}px`
+        });
+      } else if (shape === "space-alien") {
+        const px = Math.round(box.width * 0.16);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: "4px",
+          paddingBottom: `${Math.round(box.height * 0.48)}px`
+        });
+      } else if (shape === "space-saucer") {
+        const px = Math.round(box.width * 0.26);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: "0px",
+          paddingBottom: `${Math.round(box.height * 0.26)}px`
+        });
+      } else if (shape === "space-ufo") {
+        const px = Math.round(box.width * 0.27);
+        nodeEl.setCssStyles({
+          paddingLeft: `${px}px`,
+          paddingRight: `${px}px`,
+          paddingTop: "0px",
+          paddingBottom: `${Math.round(box.height * 0.13)}px`
+        });
+      } else if (shape === "space-rocket") {
+        nodeEl.setCssStyles({
+          paddingTop: "0px",
+          paddingBottom: `${Math.round(box.height * 0.09)}px`,
+          paddingLeft: `${Math.round(box.width * 0.27)}px`,
+          paddingRight: `${Math.round(box.width * 0.27)}px`
+        });
       }
 
       const activeSticker =
@@ -3488,9 +3779,15 @@ export class PureNodeView extends TextFileView {
               height: `${liveH}px`
             });
 
-            const nextD = buildNodeShapePath(shape, liveW, liveH);
+            const nextSpec = buildNodeShapeSpec(shape, liveW, liveH);
             for (const p of shapePaths) {
-              p.setAttribute("d", nextD);
+              p.setAttribute("d", nextSpec.bodyPath);
+            }
+            if (nextSpec.accentPaths) {
+              for (let ai = 0; ai < accentPathEls.length; ai++) {
+                const nextAcc = nextSpec.accentPaths[ai];
+                if (nextAcc) accentPathEls[ai].setAttribute("d", nextAcc.d);
+              }
             }
           };
           input.oninput = autoSize;
@@ -3768,7 +4065,7 @@ export class PureNodeView extends TextFileView {
                 id,
                 startW: b.width,
                 startH: b.height,
-                keepSquare: targetShape === "circle" || targetShape === "star"
+                keepSquare: targetShape === "circle" || targetShape === "star" || targetShape === "pentagon"
               };
             })
             .filter((t): t is NonNullable<typeof t> => t !== null);
@@ -4777,13 +5074,33 @@ export class PureNodeView extends TextFileView {
     shapeBtn.onclick = (e) => {
       e.stopPropagation();
       this.shapeDropdownOpen = !this.shapeDropdownOpen;
+      if (this.shapeDropdownOpen) {
+        this.activeShapeFamily = getShapeFamily(activeShape ?? "rounded");
+      }
       this.renderViewPopover();
     };
 
     if (this.shapeDropdownOpen) {
       const shapePanel = body.createDiv({ cls: "pn-layout-picker-panel" });
+      const selectedFamily: ShapeFamilyId =
+        this.activeShapeFamily ?? getShapeFamily(activeShape ?? "rounded");
+      const famBar = shapePanel.createDiv({ cls: "pn-depth-seg pn-shape-family-tabs" });
+      for (const fam of SHAPE_FAMILIES) {
+        const famBtn = famBar.createEl("button", {
+          cls: `pn-depth-btn ${selectedFamily === fam.id ? "is-active" : ""}`,
+          text: fam.label,
+          attr: { type: "button" }
+        });
+        famBtn.onclick = (e) => {
+          e.stopPropagation();
+          this.activeShapeFamily = fam.id;
+          this.renderViewPopover();
+        };
+      }
+
       const shapeGrid = shapePanel.createDiv({ cls: "pn-shape-grid" });
-      for (const s of NODE_SHAPES) {
+      const familyShapes = NODE_SHAPES.filter((s) => s.family === selectedFamily);
+      for (const s of familyShapes) {
         const btn = shapeGrid.createEl("button", {
           cls: `pn-shape-btn ${activeShape === s.id ? "is-active" : ""}`,
           attr: { type: "button", title: s.label, "aria-label": s.label }
@@ -4975,8 +5292,9 @@ export class PureNodeView extends TextFileView {
         ["largest", "Largest", "Match largest selected node"],
         ["smallest", "Smallest", "Match smallest selected node"],
         ["width", "Width", "Match widest selected node"],
+        ["height", "Height", "Match tallest selected node"],
         ["reset", "Reset", "Reset selected nodes to auto size"]
-      ] as Array<["largest" | "smallest" | "width" | "reset", string, string]>) {
+      ] as Array<["largest" | "smallest" | "width" | "height" | "reset", string, string]>) {
         const b = matchSizeSeg.createEl("button", {
           cls: "pn-depth-btn",
           text: label,
@@ -5079,9 +5397,9 @@ export class PureNodeView extends TextFileView {
       });
     };
 
-    // 4. Task Checkbox toggle (non-root nodes only; roots are Markdown H1 headings)
+    // 4. Task Checkbox toggle (only shown when the selected node(s) are task nodes)
     const taskableTargets = targets.filter((n) =>
-      Boolean(this.findNodeAndParent(n.id)?.parent)
+      Boolean(n.isTask && this.findNodeAndParent(n.id)?.parent)
     );
     if (taskableTargets.length > 0) {
       const allTasks = taskableTargets.every((n) => n.isTask);
@@ -5089,7 +5407,7 @@ export class PureNodeView extends TextFileView {
       taskRow.createSpan({
         cls: "pn-pop-label",
         text: "Task Checkbox",
-        attr: { title: "Convert node to a checkable Markdown task" }
+        attr: { title: "Toggle Markdown task checkbox on this node" }
       });
       const taskSw = taskRow.createEl("button", {
         cls: `pn-pop-switch ${allTasks ? "is-on" : ""}`,
@@ -5097,7 +5415,7 @@ export class PureNodeView extends TextFileView {
           type: "button",
           role: "switch",
           "aria-checked": String(allTasks),
-          title: "Convert node to a checkable Markdown task"
+          title: "Toggle Markdown task checkbox on this node"
         }
       });
       taskSw.onclick = () => {
@@ -5166,26 +5484,11 @@ export class PureNodeView extends TextFileView {
       nodeFooterLeft.createSpan({ cls: "pn-pop-footer-meta", text: "Root Node" });
     }
 
-    const nodeGearBtn = nodeFooter.createEl("button", {
-      cls: `pn-pop-gear-btn ${this.nodeAdvancedOpen ? "is-active" : ""}`,
-      attr: {
-        type: "button",
-        "aria-expanded": String(this.nodeAdvancedOpen)
-      }
-    });
-    this.attachTooltip(nodeGearBtn, "Advanced node settings");
-    setIcon(nodeGearBtn, "more-horizontal");
-    nodeGearBtn.onclick = (e) => {
-      e.stopPropagation();
-      this.nodeAdvancedOpen = !this.nodeAdvancedOpen;
-      this.renderViewPopover();
-    };
+    // ==================== LINES, BORDERS & DISPLAY SECTION ====================
+    const drawer = body.createDiv({ cls: "pn-pop-section" });
+    drawer.createDiv({ cls: "pn-pop-section-heading", text: "Lines, Borders & Display" });
 
-    // ==================== SLIDE-OUT ADVANCED NODE DRAWER ====================
-    if (this.nodeAdvancedOpen) {
-      const drawer = body.createDiv({ cls: "pn-pop-advanced-drawer" });
-
-      const effectiveTextDisplay =
+    const effectiveTextDisplay =
         !isMulti && activeFillMode === "solid"
           ? this.getAutoContrastTextColor(
               primaryNode.style.fillColor || (primaryIsRoot ? activeTheme.rootFill : fallbackBranch)
@@ -5487,7 +5790,6 @@ export class PureNodeView extends TextFileView {
           });
         };
       }
-    }
   }
 
   // ==================== AI INTEGRATION ====================
@@ -5902,7 +6204,7 @@ export class PureNodeView extends TextFileView {
         if (e.pointerType !== "touch") return;
         if (
           (e.target as HTMLElement | null)?.closest(
-            ".pn-hud, .pn-touch-bar, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle, .pn-ai-bar, .pn-shortcut-bar, .pn-tooltip, .pn-color-popover"
+            ".pn-hud, .pn-touch-bar, .pn-floating-actions, .pn-view-popover, .pn-ai-bar, .pn-shortcut-bar, .pn-tooltip, .pn-color-popover"
           )
         ) {
           return;
@@ -6029,7 +6331,7 @@ export class PureNodeView extends TextFileView {
     this.stageEl.oncontextmenu = (e) => {
       if (
         (e.target as HTMLElement | null)?.closest(
-          ".pn-hud, .pn-touch-bar, .pn-node, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          ".pn-hud, .pn-touch-bar, .pn-node, .pn-floating-actions, .pn-view-popover"
         )
       )
         return;
@@ -6043,7 +6345,7 @@ export class PureNodeView extends TextFileView {
       if (e.button !== 0 && e.button !== 1) return;
       if (
         (e.target as HTMLElement | null)?.closest(
-          ".pn-hud, .pn-touch-bar, .pn-shortcut-bar, .pn-floating-actions, .pn-view-popover, .pn-edge-toggle"
+          ".pn-hud, .pn-touch-bar, .pn-shortcut-bar, .pn-floating-actions, .pn-view-popover"
         )
       )
         return;
@@ -6070,6 +6372,7 @@ export class PureNodeView extends TextFileView {
           curClientX: e.clientX,
           curClientY: e.clientY,
           additive: e.metaKey || e.ctrlKey,
+          toggleMode: this.selectMode,
           marqueeEl
         };
       } else {
@@ -6301,9 +6604,12 @@ export class PureNodeView extends TextFileView {
       return;
     }
 
-    // Shift+Click or Cmd/Ctrl+Click toggles multi-selection
-    if (e.shiftKey || e.metaKey || e.ctrlKey) {
-      if (this.selectedNodeIds.has(box.node.id) && this.selectedNodeIds.size > 1) {
+    // Box select mode, Shift+Click, or Cmd/Ctrl+Click toggles multi-selection
+    if (this.selectMode || e.shiftKey || e.metaKey || e.ctrlKey) {
+      if (
+        this.selectedNodeIds.has(box.node.id) &&
+        (this.selectMode || this.selectedNodeIds.size > 1)
+      ) {
         this.selectedNodeIds.delete(box.node.id);
         if (this.selectedNodeId === box.node.id) {
           this.selectedNodeId = Array.from(this.selectedNodeIds)[0] ?? null;
@@ -6444,8 +6750,9 @@ export class PureNodeView extends TextFileView {
     this.renderCanvas(theme);
 
     const draggedBox = this.boxMap.get(this.dragState.nodeId);
+    const canReparentRoots = this.doc.roots.length > 1;
     const reparentableIds = this.dragState.dragNodes
-      .filter((d) => !d.isRoot)
+      .filter((d) => !d.isRoot || canReparentRoots)
       .map((d) => d.id);
     const draggedIdSet = new Set(this.dragState.dragNodes.map((d) => d.id));
     let candidateTarget: LayoutNodeBox | null = null;
@@ -6545,8 +6852,9 @@ export class PureNodeView extends TextFileView {
       const targetEl = this.htmlLayerEl.querySelector(`[data-node-id="${dropTarget.node.id}"]`);
       targetEl?.addClass("is-drop-target");
 
+      const canReparentRoots = this.doc.roots.length > 1;
       const ghostBoxes = this.dragState.dragNodes
-        .filter((d) => !d.isRoot)
+        .filter((d) => !d.isRoot || canReparentRoots)
         .map((d) => this.boxMap.get(d.id))
         .filter((b): b is LayoutNodeBox => Boolean(b));
       for (const gb of ghostBoxes) {
@@ -6606,7 +6914,10 @@ export class PureNodeView extends TextFileView {
     const { nodeId, dropTargetId, dragNodes } = this.dragState;
 
     if (dropTargetId) {
-      const movableIds = dragNodes.filter((d) => !d.isRoot).map((d) => d.id);
+      const canReparentRoots = this.doc.roots.length > 1;
+      const movableIds = dragNodes
+        .filter((d) => !d.isRoot || canReparentRoots)
+        .map((d) => d.id);
       this.reparentNodes(movableIds, dropTargetId);
       return;
     }
@@ -6787,8 +7098,15 @@ export class PureNodeView extends TextFileView {
 
   private handleMarqueePointerUp(): void {
     if (!this.dragState || this.dragState.mode !== "marquee") return;
-    const { startClientX, startClientY, curClientX, curClientY, additive, marqueeEl } =
-      this.dragState;
+    const {
+      startClientX,
+      startClientY,
+      curClientX,
+      curClientY,
+      additive,
+      toggleMode,
+      marqueeEl
+    } = this.dragState;
     marqueeEl.remove();
 
     const dragDist = Math.hypot(curClientX - startClientX, curClientY - startClientY);
@@ -6807,10 +7125,7 @@ export class PureNodeView extends TextFileView {
     const minWY = (Math.min(startClientY, curClientY) - rect.top - this.panY) / this.zoom;
     const maxWY = (Math.max(startClientY, curClientY) - rect.top - this.panY) / this.zoom;
 
-    if (!additive) {
-      this.selectedNodeIds.clear();
-    }
-    let lastHit: string | null = null;
+    const hitIds: string[] = [];
     for (const box of this.boxes) {
       const hit =
         box.x + box.width / 2 >= minWX &&
@@ -6818,14 +7133,39 @@ export class PureNodeView extends TextFileView {
         box.y + box.height / 2 >= minWY &&
         box.y - box.height / 2 <= maxWY;
       if (hit) {
-        this.selectedNodeIds.add(box.node.id);
-        lastHit = box.node.id;
+        hitIds.push(box.node.id);
       }
     }
-    if (lastHit) {
-      this.selectedNodeId = lastHit;
-    } else if (!additive) {
-      this.selectedNodeId = null;
+
+    if (toggleMode) {
+      if (hitIds.length > 0) {
+        const allAlreadySelected = hitIds.every((id) => this.selectedNodeIds.has(id));
+        if (allAlreadySelected) {
+          for (const id of hitIds) {
+            this.selectedNodeIds.delete(id);
+          }
+          if (this.selectedNodeId && !this.selectedNodeIds.has(this.selectedNodeId)) {
+            this.selectedNodeId = Array.from(this.selectedNodeIds)[0] ?? null;
+          }
+        } else {
+          for (const id of hitIds) {
+            this.selectedNodeIds.add(id);
+          }
+          this.selectedNodeId = hitIds[hitIds.length - 1];
+        }
+      }
+    } else {
+      if (!additive) {
+        this.selectedNodeIds.clear();
+      }
+      for (const id of hitIds) {
+        this.selectedNodeIds.add(id);
+      }
+      if (hitIds.length > 0) {
+        this.selectedNodeId = hitIds[hitIds.length - 1];
+      } else if (!additive) {
+        this.selectedNodeId = null;
+      }
     }
     this.renderAll();
   }
@@ -6924,291 +7264,6 @@ export class PureNodeView extends TextFileView {
     }
   }
 
-  private addMenuSubmenu(
-    menu: Menu,
-    title: string,
-    icon: string,
-    populate: (sub: Menu) => void
-  ): void {
-    menu.addItem((item: MenuItem) => {
-      item.setTitle(title).setIcon(icon);
-      const sub = (item as unknown as { setSubmenu?: () => Menu }).setSubmenu?.();
-      if (sub) {
-        populate(sub);
-      }
-    });
-  }
-
-  private closeDisplayPopover(): void {
-    this.displayPopoverCleanup?.();
-    this.displayPopoverCleanup = null;
-    if (this.displayPopoverEl) {
-      this.displayPopoverEl.remove();
-      this.displayPopoverEl = null;
-    }
-  }
-
-  private openDisplayChecklistPopover(
-    pos: { clientX: number; clientY: number },
-    targets: MindNode[],
-    box: LayoutNodeBox
-  ): void {
-    this.closeDisplayPopover();
-    const isMulti = targets.length > 1;
-    const pop = this.stageEl.createDiv({ cls: "pn-display-popover" });
-    this.displayPopoverEl = pop;
-    pop.onpointerdown = (e) => e.stopPropagation();
-    pop.onclick = (e) => e.stopPropagation();
-
-    const renderItems = () => {
-      pop.empty();
-      const head = pop.createDiv({ cls: "pn-display-pop-head" });
-      head.createSpan({ text: "Display" });
-      const doneBtn = head.createEl("button", {
-        cls: "pn-link-btn",
-        text: "Done",
-        attr: { type: "button" }
-      });
-      doneBtn.onclick = () => this.closeDisplayPopover();
-
-      const addCheckRow = (label: string, checked: boolean, onClick: () => void) => {
-        const btn = pop.createEl("button", {
-          cls: `pn-display-pop-item ${checked ? "is-active" : ""}`,
-          attr: { type: "button", "aria-pressed": String(checked) }
-        });
-        btn.createSpan({ text: label });
-        const chk = btn.createSpan({ cls: "pn-display-pop-check" });
-        setIcon(chk, "check");
-        btn.onclick = () => {
-          onClick();
-          renderItems();
-        };
-      };
-
-      const stickerTargets = targets.filter((n) => Boolean(n.style.sticker?.value));
-      const indicatorTargets = targets.filter(
-        (n) => this.getDescendantTaskStats(n).total > 0 || Boolean(n.isTask)
-      );
-      const hasCompletedInSelection = targets.some(
-        (n) => (n.isTask && n.taskChecked) || this.getDescendantTaskStats(n).done > 0
-      );
-      const countTargets = targets.filter((n) => n.children.length > 0);
-      const hasDisplayToggles =
-        stickerTargets.length > 0 ||
-        indicatorTargets.length > 0 ||
-        hasCompletedInSelection ||
-        countTargets.length > 0;
-
-      if (stickerTargets.length > 0) {
-        const textVisible = !stickerTargets.every((n) => Boolean(n.style.sticker?.hideText));
-        addCheckRow("Show Text", textVisible, () => {
-          this.commitChange(() => {
-            const nextHide = textVisible;
-            for (const n of stickerTargets) {
-              const targetSticker = n.style.sticker;
-              if (targetSticker) {
-                targetSticker.hideText = nextHide || undefined;
-              }
-            }
-          });
-        });
-      }
-
-      if (indicatorTargets.length > 0) {
-        const allProgress = indicatorTargets.every(
-          (n) => this.getDescendantTaskStats(n).total > 0
-        );
-        const allLeafTask = indicatorTargets.every(
-          (n) => this.getDescendantTaskStats(n).total === 0 && Boolean(n.isTask)
-        );
-        const indicatorVisible = !indicatorTargets.every((n) =>
-          Boolean(n.style.hideTaskIndicator)
-        );
-        const indicatorNoun = allProgress
-          ? "Progress Indicator"
-          : allLeafTask
-            ? "Task Indicator"
-            : "Task Indicators";
-        addCheckRow(indicatorNoun, indicatorVisible, () => {
-          this.commitChange(() => {
-            const nextHide = indicatorVisible;
-            for (const n of indicatorTargets) {
-              const targetStyle = n.style;
-              targetStyle.hideTaskIndicator = nextHide || undefined;
-            }
-          });
-        });
-      }
-
-      if (indicatorTargets.length > 0) {
-        const taskTargetRoots: MindNode[] = [];
-        const seenRootIds = new Set<string>();
-        for (const n of indicatorTargets) {
-          const r = this.findNodeAndParent(n.id)?.root;
-          if (r && !seenRootIds.has(r.id)) {
-            seenRootIds.add(r.id);
-            taskTargetRoots.push(r);
-          }
-        }
-        if (taskTargetRoots.length > 0) {
-          const showingCompleted = !taskTargetRoots.every((r) =>
-            this.isHideCompletedTasksForRoot(r)
-          );
-          addCheckRow("Show Completed Tasks", showingCompleted, () => {
-            this.commitChange(() => {
-              const nextHide = showingCompleted;
-              for (const r of taskTargetRoots) {
-                r.hideCompletedTasks = nextHide;
-              }
-            });
-            if (this.viewPopoverOpen) this.renderViewPopover();
-            renderItems();
-          });
-        }
-      }
-
-      if (countTargets.length > 0) {
-        const countVisible = !countTargets.every((n) => Boolean(n.style.hideCountBadge));
-        addCheckRow("Collapsed Counter", countVisible, () => {
-          this.commitChange(() => {
-            const nextHide = countVisible;
-            for (const n of countTargets) {
-              const targetStyle = n.style;
-              targetStyle.hideCountBadge = nextHide || undefined;
-            }
-          });
-        });
-      }
-
-      if (hasDisplayToggles) {
-        pop.createDiv({ cls: "pn-pop-divider" });
-      }
-
-      const curLine = !isMulti ? box.node.style.lineStyle ?? this.doc.defaultLineStyle : null;
-      const lineStyles: Array<[BranchLineStyle, string]> = [
-        ["tapered", "Tapered Branch"],
-        ["uniform", "Uniform Branch"],
-        ["dashed", "Dashed Branch"]
-      ];
-      for (const [val, label] of lineStyles) {
-        addCheckRow(label, curLine === val, () => {
-          this.commitChange(() => {
-            for (const n of targets) n.style.lineStyle = val;
-          });
-        });
-      }
-    };
-
-    renderItems();
-
-    const stageRect = this.stageEl.getBoundingClientRect();
-    const popW = 200;
-    const popH = Math.max(180, pop.offsetHeight || 220);
-    const left = Math.max(
-      12,
-      Math.min(pos.clientX - stageRect.left, stageRect.width - popW - 12)
-    );
-    const top = Math.max(
-      12,
-      Math.min(pos.clientY - stageRect.top, stageRect.height - popH - 12)
-    );
-    pop.setCssStyles({ left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
-
-    const onOutside = (ev: PointerEvent) => {
-      const t = ev.target as HTMLElement | null;
-      if (t && pop.contains(t)) return;
-      this.closeDisplayPopover();
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") this.closeDisplayPopover();
-    };
-    window.setTimeout(() => {
-      window.addEventListener("pointerdown", onOutside, true);
-      window.addEventListener("keydown", onKey, true);
-    }, 0);
-    this.displayPopoverCleanup = () => {
-      window.removeEventListener("pointerdown", onOutside, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }
-
-  private openNativeColorPicker(
-    initialHex: string,
-    onPick: (hex: string) => void,
-    title = "Custom Color"
-  ): void {
-    const startHex = /^#[0-9a-f]{6}$/i.test(initialHex) ? initialHex : "#1a4ba8";
-    const modal = new Modal(this.app);
-    modal.modalEl.addClass("pn-color-modal");
-    modal.titleEl.setText(title);
-
-    const body = modal.contentEl;
-    body.addClass("pn-color-modal-body");
-
-    const row = body.createDiv({ cls: "pn-color-modal-row" });
-    const picker = row.createEl("input", {
-      type: "color",
-      cls: "pn-color-modal-swatch"
-    });
-    picker.value = startHex;
-
-    const hexInput = row.createEl("input", {
-      type: "text",
-      cls: "pn-color-modal-hex",
-      placeholder: "#1a4ba8"
-    });
-    hexInput.value = startHex;
-
-    let currentHex = startHex;
-    picker.addEventListener("input", () => {
-      currentHex = picker.value;
-      hexInput.value = currentHex;
-    });
-    hexInput.addEventListener("input", () => {
-      const v = hexInput.value.trim();
-      const normalized = v.startsWith("#") ? v : `#${v}`;
-      if (/^#[0-9a-f]{6}$/i.test(normalized)) {
-        currentHex = normalized;
-        picker.value = normalized;
-      }
-    });
-
-    const hint = body.createDiv({
-      cls: "pn-color-modal-hint",
-      text: "Click the color swatch to open the system color wheel, or enter a hex code."
-    });
-    void hint;
-
-    const footer = body.createDiv({ cls: "pn-color-modal-footer" });
-    const cancelBtn = footer.createEl("button", {
-      text: "Cancel",
-      attr: { type: "button" }
-    });
-    cancelBtn.onclick = () => modal.close();
-
-    const applyBtn = footer.createEl("button", {
-      cls: "mod-cta",
-      text: "Apply",
-      attr: { type: "button" }
-    });
-    const commit = () => {
-      const raw = hexInput.value.trim();
-      const normalized = raw.startsWith("#") ? raw : `#${raw}`;
-      const finalHex = /^#[0-9a-f]{6}$/i.test(normalized) ? normalized : currentHex;
-      onPick(finalHex);
-      modal.close();
-    };
-    applyBtn.onclick = commit;
-    hexInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commit();
-      }
-    });
-
-    modal.open();
-  }
-
   private openCanvasContextMenu(pos: { clientX: number; clientY: number }): void {
     const rect = this.stageEl.getBoundingClientRect();
     const worldX = (pos.clientX - rect.left - this.panX) / this.zoom;
@@ -7230,129 +7285,6 @@ export class PureNodeView extends TextFileView {
       );
     }
     menu.addSeparator();
-
-    this.addMenuSubmenu(menu, "Layout", "git-fork", (sub) => {
-      const layouts: Array<[LayoutMode, string]> = [
-        ["mindmap", "Map (Balanced)"],
-        ["right", "Right"],
-        ["left", "Left"],
-        ["radial", "Radial"],
-        ["line", "Line"],
-        ["logic", "Logic"],
-        ["vertical", "Tree"],
-        ["orgchart", "Org Chart"],
-        ["flowchart", "Flowchart"],
-        ["timeline", "Timeline"],
-        ["fishbone", "Fishbone"],
-        ["columns", "Columns"]
-      ];
-      for (const [val, label] of layouts) {
-        sub.addItem((it) =>
-          it
-            .setTitle(label)
-            .setChecked(this.doc.layout === val)
-            .onClick(() => {
-              this.commitChange(() => {
-                this.doc.layout = val;
-              });
-              this.zoomToFit();
-            })
-        );
-      }
-    });
-
-    this.addMenuSubmenu(menu, "Theme", "palette", (sub) => {
-      for (const t of Object.values(THEMES)) {
-        sub.addItem((it) =>
-          it
-            .setTitle(t.name)
-            .setChecked(this.doc.theme === t.id)
-            .onClick(() => {
-              this.commitChange(() => {
-                this.doc.theme = t.id;
-              });
-            })
-        );
-      }
-    });
-
-    this.addMenuSubmenu(menu, "Canvas Background", "paint-bucket", (sub) => {
-      sub.addItem((it) =>
-        it
-          .setTitle("Auto (Theme Default)")
-          .setChecked(!this.doc.backgroundColor)
-          .onClick(() => {
-            this.commitChange(() => {
-              this.doc.backgroundColor = undefined;
-            });
-          })
-      );
-      const bgPresets: Array<[string, string]> = [
-        ["#ffffff", "Pure White"],
-        ["#fbfbfa", "Soft Paper"],
-        ["#faf6f0", "Warm Cream"],
-        ["#f4f7f5", "Soft Sage"],
-        ["#f2f6fb", "Pale Blue"],
-        ["#f8f4fa", "Soft Lavender"],
-        ["#1e2026", "Charcoal"],
-        ["#15171c", "Obsidian Dark"],
-        ["#0f172a", "Midnight Slate"],
-        ["#000000", "Pure Black"]
-      ];
-      for (const [hex, label] of bgPresets) {
-        sub.addItem((it) =>
-          it
-            .setTitle(label)
-            .setChecked(this.doc.backgroundColor?.toLowerCase() === hex)
-            .onClick(() => {
-              this.commitChange(() => {
-                this.doc.backgroundColor = hex;
-              });
-            })
-        );
-      }
-      const isCustomBg =
-        Boolean(this.doc.backgroundColor) &&
-        !bgPresets.some(([hex]) => hex === this.doc.backgroundColor?.toLowerCase());
-      sub.addSeparator();
-      sub.addItem((it) =>
-        it
-          .setTitle("Custom Color…")
-          .setChecked(isCustomBg)
-          .onClick(() => {
-            const cur = this.doc.backgroundColor || (this.isDarkMode() ? "#15171c" : "#fbfbfa");
-            this.openNativeColorPicker(cur, (hex) => {
-              this.commitChange(() => {
-                this.doc.backgroundColor = hex;
-              });
-            });
-          })
-      );
-    });
-
-    menu.addSeparator();
-    const docHasCompletedTasks =
-      this.isHideCompletedTasks() ||
-      this.doc.roots.some(
-        (r) => (r.isTask && r.taskChecked) || this.getDescendantTaskStats(r).done > 0
-      );
-    if (docHasCompletedTasks) {
-      const hidingCompleted = this.isHideCompletedTasks();
-      menu.addItem((item) =>
-        item
-          .setTitle(hidingCompleted ? "Show Completed Tasks" : "Hide Completed Tasks")
-          .setIcon("check-circle-2")
-          .onClick(() => {
-            this.commitChange(() => {
-              this.doc.hideCompletedTasks = !hidingCompleted;
-              for (const r of this.doc.roots) {
-                r.hideCompletedTasks = undefined;
-              }
-            });
-            if (this.viewPopoverOpen) this.renderViewPopover();
-          })
-      );
-    }
     menu.addItem((item) =>
       item
         .setTitle("Select All Nodes")
@@ -7394,6 +7326,18 @@ export class PureNodeView extends TextFileView {
           })();
         })
     );
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle("Map Settings…")
+        .setIcon("sliders-horizontal")
+        .onClick(() => {
+          this.viewPopoverTab = "map";
+          this.viewPopoverOpen = true;
+          this.renderViewPopover();
+          this.renderFloatingActions();
+        })
+    );
     this.showMenuAt(menu, pos.clientX, pos.clientY);
   }
 
@@ -7410,22 +7354,6 @@ export class PureNodeView extends TextFileView {
     const isRoot = !found.parent;
     const targets = this.getSelectedNodes();
     const isMulti = targets.length > 1;
-    const activeShape = !isMulti ? this.resolveShape(box) : null;
-
-    const namedColors: Array<[string, string]> = [
-      ["#e05a47", "Coral Red"],
-      ["#e8913a", "Orange"],
-      ["#eab308", "Amber"],
-      ["#3da35d", "Green"],
-      ["#1b9aaa", "Teal"],
-      ["#2b8cbe", "Blue"],
-      ["#6366f1", "Indigo"],
-      ["#8b5cf6", "Purple"],
-      ["#d64f8a", "Pink"],
-      ["#64748b", "Slate"],
-      ["#1e293b", "Dark Navy"],
-      ["#ffffff", "White"]
-    ];
 
     const menu = new Menu();
 
@@ -7453,23 +7381,8 @@ export class PureNodeView extends TextFileView {
           .setIcon("pencil")
           .onClick(() => this.startEditing(box.node.id))
       );
-      if (!isRoot) {
-        menu.addItem((item) =>
-          item
-            .setTitle("Collapse")
-            .setIcon("eye-off")
-            .onClick(() => this.collapseSelectedNodes())
-        );
-        if (found.parent && found.parent.children.length > 1) {
-          menu.addItem((item) =>
-            item
-              .setTitle("Focus")
-              .setIcon("focus")
-              .onClick(() => this.focusSelectedNodes())
-          );
-        }
-      }
       if (isDesktopAiAvailable()) {
+        menu.addSeparator();
         menu.addItem((item) =>
           item
             .setTitle("Expand with AI")
@@ -7495,220 +7408,46 @@ export class PureNodeView extends TextFileView {
         );
       }
       menu.addSeparator();
-    } else {
-      const collapsibleCount = targets.filter((n) => Boolean(this.findNodeAndParent(n.id)?.parent)).length;
-      if (collapsibleCount > 0) {
+    }
+
+    // Branch & Focus actions
+    let addedBranchAction = false;
+    if (!isMulti && box.node.children.length > 0) {
+      const isFoldedNow = box.hiddenCount > 0;
+      menu.addItem((item) =>
+        item
+          .setTitle(isFoldedNow ? `Expand Children (${box.hiddenCount})` : "Collapse Children")
+          .setIcon(isFoldedNow ? "chevrons-up-down" : "chevrons-down-up")
+          .onClick(() => {
+            this.toggleBranchFold(box);
+          })
+      );
+      addedBranchAction = true;
+    }
+
+    const collapsibleCount = targets.filter((n) => Boolean(this.findNodeAndParent(n.id)?.parent)).length;
+    if (collapsibleCount > 0) {
+      menu.addItem((item) =>
+        item
+          .setTitle(isMulti ? `Hide ${collapsibleCount} Nodes` : "Hide Node")
+          .setIcon("eye-off")
+          .onClick(() => this.collapseSelectedNodes())
+      );
+      if (isMulti || (found.parent && found.parent.children.length > 1)) {
         menu.addItem((item) =>
           item
-            .setTitle("Collapse")
-            .setIcon("eye-off")
-            .onClick(() => this.collapseSelectedNodes())
-        );
-        menu.addItem((item) =>
-          item
-            .setTitle("Focus")
+            .setTitle("Focus Branch")
             .setIcon("focus")
             .onClick(() => this.focusSelectedNodes())
         );
-        menu.addSeparator();
       }
+      addedBranchAction = true;
+    }
+    if (addedBranchAction) {
+      menu.addSeparator();
     }
 
-    // Streamlined Style Submenus (apply to all selected nodes)
-    this.addMenuSubmenu(menu, "Shape", "shapes", (sub) => {
-      for (const s of NODE_SHAPES) {
-        sub.addItem((it) =>
-          it
-            .setTitle(s.label)
-            .setChecked(activeShape === s.id)
-            .onClick(() => {
-              this.commitChange(() => {
-                for (const n of targets) n.style.shape = s.id;
-              });
-            })
-        );
-      }
-    });
-
-    if (isMulti) {
-      this.addMenuSubmenu(menu, "Size", "maximize-2", (sub) => {
-        sub.addItem((it) =>
-          it
-            .setTitle("Match Clicked Node")
-            .setIcon("scan")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "reference", box))
-        );
-        sub.addItem((it) =>
-          it
-            .setTitle("Match Largest")
-            .setIcon("maximize-2")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "largest"))
-        );
-        sub.addItem((it) =>
-          it
-            .setTitle("Match Smallest")
-            .setIcon("minimize-2")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "smallest"))
-        );
-        sub.addItem((it) =>
-          it
-            .setTitle("Match Width")
-            .setIcon("move-horizontal")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "width"))
-        );
-        sub.addItem((it) =>
-          it
-            .setTitle("Match Height")
-            .setIcon("move-vertical")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "height"))
-        );
-        sub.addSeparator();
-        sub.addItem((it) =>
-          it
-            .setTitle("Reset Size")
-            .setIcon("rotate-ccw")
-            .onClick(() => this.matchSelectedNodeSizes(targets, "reset"))
-        );
-      });
-    }
-
-    this.addMenuSubmenu(menu, "Branch Color", "palette", (sub) => {
-      sub.addItem((it) =>
-        it
-          .setTitle("Auto (Theme Default)")
-          .setChecked(!isMulti && !box.node.style.branchColor)
-          .onClick(() => {
-            this.commitChange(() => {
-              for (const n of targets) n.style.branchColor = undefined;
-            });
-          })
-      );
-      for (const [hex, label] of namedColors) {
-        sub.addItem((it) =>
-          it
-            .setTitle(label)
-            .setChecked(!isMulti && box.node.style.branchColor === hex)
-            .onClick(() => {
-              this.commitChange(() => {
-                for (const n of targets) n.style.branchColor = hex;
-              });
-            })
-        );
-      }
-      const isCustomBranch =
-        !isMulti &&
-        Boolean(box.node.style.branchColor) &&
-        !namedColors.some(([hex]) => hex.toLowerCase() === box.node.style.branchColor?.toLowerCase());
-      sub.addSeparator();
-      sub.addItem((it) =>
-        it
-          .setTitle("Custom Color…")
-          .setChecked(isCustomBranch)
-          .onClick(() => {
-            this.openNativeColorPicker(box.node.style.branchColor || box.color, (hex) => {
-              this.commitChange(() => {
-                for (const n of targets) {
-                  const targetStyle = n.style;
-                  targetStyle.branchColor = hex;
-                }
-              });
-            });
-          })
-      );
-    });
-
-    this.addMenuSubmenu(menu, "Fill Color", "paint-bucket", (sub) => {
-      sub.addItem((it) =>
-        it
-          .setTitle("Auto (Theme Default)")
-          .setChecked(!isMulti && !box.node.style.fillColor)
-          .onClick(() => {
-            this.commitChange(() => {
-              for (const n of targets) n.style.fillColor = undefined;
-            });
-          })
-      );
-      for (const [hex, label] of namedColors) {
-        sub.addItem((it) =>
-          it
-            .setTitle(label)
-            .setChecked(!isMulti && box.node.style.fillColor === hex)
-            .onClick(() => {
-              this.commitChange(() => {
-                for (const n of targets) n.style.fillColor = hex;
-              });
-            })
-        );
-      }
-      const isCustomFill =
-        !isMulti &&
-        Boolean(box.node.style.fillColor) &&
-        !namedColors.some(([hex]) => hex.toLowerCase() === box.node.style.fillColor?.toLowerCase());
-      sub.addSeparator();
-      sub.addItem((it) =>
-        it
-          .setTitle("Custom Color…")
-          .setChecked(isCustomFill)
-          .onClick(() => {
-            this.openNativeColorPicker(box.node.style.fillColor || box.color, (hex) => {
-              this.commitChange(() => {
-                for (const n of targets) {
-                  const targetStyle = n.style;
-                  targetStyle.fillColor = hex;
-                  targetStyle.fillMode = "solid";
-                }
-              });
-            });
-          })
-      );
-    });
-
-    menu.addItem((item) =>
-      item
-        .setTitle("Display…")
-        .setIcon("eye")
-        .onClick(() => {
-          this.openDisplayChecklistPopover(pos, targets, box);
-        })
-    );
-
-    menu.addSeparator();
-    menu.addItem((item) =>
-      item
-        .setTitle("Icon / Emoji…")
-        .setIcon("smile")
-        .onClick(() => {
-          const existing = box.node.style.sticker;
-          const modal = new NodeIconModal(this.app, {
-            nodeLabel: isMulti ? `${targets.length} Nodes` : box.node.text,
-            branchColor: box.color,
-            initialType: existing?.type,
-            initialValue: existing?.value,
-            initialColor: existing?.type === "lucide" ? existing.color : undefined,
-            onConfirm: (res) => {
-              this.commitChange(() => {
-                for (const n of targets) {
-                  const targetStyle = n.style;
-                  if (!res) {
-                    targetStyle.sticker = undefined;
-                  } else {
-                    targetStyle.sticker = {
-                      type: res.type,
-                      value: res.value,
-                      color: res.type === "lucide" ? res.color : undefined,
-                      size: targetStyle.sticker?.size ?? (res.type === "emoji" ? 28 : 24),
-                      position: targetStyle.sticker?.position ?? "above",
-                      hideText: targetStyle.sticker?.hideText || undefined
-                    };
-                  }
-                }
-              });
-            }
-          });
-          modal.open();
-        })
-    );
-
+    // Node actions
     const taskableMenuTargets = targets.filter((n) =>
       Boolean(this.findNodeAndParent(n.id)?.parent)
     );
@@ -7735,18 +7474,6 @@ export class PureNodeView extends TextFileView {
       );
     }
 
-    menu.addItem((item) =>
-      item
-        .setTitle("Edit Style…")
-        .setIcon("sliders-horizontal")
-        .onClick(() => {
-          this.viewPopoverTab = "node";
-          this.viewPopoverOpen = true;
-          this.renderViewPopover();
-          this.renderFloatingActions();
-        })
-    );
-
     if (!isMulti) {
       menu.addItem((item) =>
         item
@@ -7757,17 +7484,6 @@ export class PureNodeView extends TextFileView {
             this.renderAll();
           })
       );
-      if (box.node.children.length > 0) {
-        const isFoldedNow = box.hiddenCount > 0;
-        menu.addItem((item) =>
-          item
-            .setTitle(isFoldedNow ? `Expand Branch (${box.hiddenCount})` : "Collapse Branch")
-            .setIcon(isFoldedNow ? "chevrons-up-down" : "chevrons-down-up")
-            .onClick(() => {
-              this.toggleBranchFold(box);
-            })
-        );
-      }
       if (!isRoot) {
         menu.addItem((item) =>
           item
@@ -7792,7 +7508,7 @@ export class PureNodeView extends TextFileView {
       );
     }
 
-    const anyResized = !isMulti && Boolean(box.node.style.customWidth || box.node.style.customHeight);
+    const anyResized = targets.some((n) => Boolean(n.style.customWidth || n.style.customHeight));
     if (anyResized) {
       menu.addItem((item) =>
         item
@@ -7800,12 +7516,27 @@ export class PureNodeView extends TextFileView {
           .setIcon("minimize-2")
           .onClick(() => {
             this.commitChange(() => {
-              box.node.style.customWidth = undefined;
-              box.node.style.customHeight = undefined;
+              for (const n of targets) {
+                n.style.customWidth = undefined;
+                n.style.customHeight = undefined;
+              }
             });
           })
       );
     }
+
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle(isMulti ? `Edit Style (${targets.length} Nodes)…` : "Edit Style…")
+        .setIcon("sliders-horizontal")
+        .onClick(() => {
+          this.viewPopoverTab = "node";
+          this.viewPopoverOpen = true;
+          this.renderViewPopover();
+          this.renderFloatingActions();
+        })
+    );
 
     if (!isRoot || this.doc.roots.length > 1 || isMulti) {
       menu.addSeparator();
@@ -7876,8 +7607,8 @@ export class PureNodeView extends TextFileView {
     if (refSibling) {
       return this.pickStructuralStyle(refSibling);
     }
-    if (!isRootParent && parent.style.shape === "line") {
-      return { shape: "line" };
+    if (!isRootParent && parent.style.shape && isLineShape(parent.style.shape)) {
+      return { shape: parent.style.shape };
     }
     return {};
   }
@@ -8068,18 +7799,36 @@ export class PureNodeView extends TextFileView {
         (f): f is NonNullable<typeof f> =>
           Boolean(
             f &&
-              f.parent &&
               f.node.id !== newParentId &&
-              f.parent.id !== newParentId &&
+              f.parent?.id !== newParentId &&
               !this.isDescendant(f.node.id, newParentId)
           )
       );
     if (valid.length === 0) return;
 
+    // Never leave the document without at least one root node
+    const movingRootIds = new Set(valid.filter((f) => !f.parent).map((f) => f.node.id));
+    if (movingRootIds.size >= this.doc.roots.length) return;
+
+    const demoteHeadings = (n: MindNode) => {
+      n.origin = "list";
+      n.headingLevel = undefined;
+      n.rootPosition = undefined;
+      n.side = undefined;
+      for (const c of n.children) {
+        demoteHeadings(c);
+      }
+    };
+
     this.commitChange(() => {
       target.node.collapsed = false;
       for (const found of valid) {
-        found.parent!.children = found.parent!.children.filter((c) => c.id !== found.node.id);
+        if (found.parent) {
+          found.parent.children = found.parent.children.filter((c) => c.id !== found.node.id);
+        } else {
+          this.doc.roots = this.doc.roots.filter((r) => r.id !== found.node.id);
+          demoteHeadings(found.node);
+        }
         found.node.manualOffset = undefined;
         found.node.side = undefined;
         target.node.children.push(found.node);
@@ -8312,7 +8061,7 @@ export class PureNodeView extends TextFileView {
     const rect = this.stageEl.getBoundingClientRect();
     const cx = rect.width / 2;
     const cy = rect.height / 2;
-    const clamped = Math.min(2.6, Math.max(0.25, nextZoom));
+    const clamped = Math.min(2.6, Math.max(0.1, nextZoom));
     const ratio = clamped / this.zoom;
     this.panX = cx - (cx - this.panX) * ratio;
     this.panY = cy - (cy - this.panY) * ratio;
@@ -8346,7 +8095,7 @@ export class PureNodeView extends TextFileView {
     const padY = 56;
     const scaleX = Math.max(40, rect.width - padX * 2) / contentW;
     const scaleY = Math.max(40, rect.height - padY * 2) / contentH;
-    this.zoom = Math.min(maxZoom, Math.max(0.25, Math.min(scaleX, scaleY)));
+    this.zoom = Math.min(maxZoom, Math.max(0.1, Math.min(scaleX, scaleY)));
 
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;

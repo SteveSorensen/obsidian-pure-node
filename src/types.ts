@@ -1,18 +1,73 @@
 import type { PureAiSkill } from "./aiKit/pureAiTypes";
 
+export type ShapeFamilyId = "basic" | "geometric" | "sun" | "space" | "signs";
+
 export type NodeShape =
+  // Basic (12)
   | "rounded"
   | "pill"
   | "rectangle"
   | "oval"
   | "circle"
-  | "diamond"
-  | "cloud"
-  | "star"
   | "line"
+  | "line-dashed"
+  | "cloud"
+  | "diamond"
   | "hexagon"
   | "honeycomb"
-  | "octagon";
+  | "octagon"
+  // Geometric family (8)
+  | "triangle"
+  | "right-triangle"
+  | "pentagon"
+  | "parallelogram"
+  | "arrow-right"
+  | "arrow-double"
+  | "callout-oval"
+  | "callout-rect"
+  // Sun & Stars family (8)
+  | "sun-classic"
+  | "sun-wavy"
+  | "sun-burst"
+  | "sun-eclipse"
+  | "sun-scallop"
+  | "sun-ticks"
+  | "star"
+  | "star-badge"
+  // Space family (8)
+  | "moon-clouds"
+  | "space-orbit"
+  | "space-alien"
+  | "space-planet"
+  | "space-solar"
+  | "space-rocket"
+  | "space-saucer"
+  | "space-ufo"
+  // Signs family (8)
+  | "sign-stop"
+  | "sign-yield"
+  | "sign-warning"
+  | "sign-interstate"
+  | "sign-route"
+  | "sign-post-right"
+  | "sign-banner"
+  | "sign-crossroad"
+  // Legacy / compatibility aliases
+  | "space-constellation"
+  | "space-comet"
+  | "space-quantum"
+  | "star-needle"
+  | "star-trio"
+  | "moon-triple"
+  | "moon-phases"
+  | "space-moon"
+  | "sun-sunrise"
+  | "sun-dotted"
+  | "space-star-rounded"
+  | "space-star-6"
+  | "space-sparkle"
+  | "space-starburst"
+  | "sign-post-left";
 
 export type LayoutMode =
   | "mindmap"
