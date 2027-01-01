@@ -1,6 +1,6 @@
 {
   "name": "obsidian-pure-node",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "A MindNode-inspired visual mind mapping plugin for Obsidian built on hybrid Markdown.",
   "main": "main.js",
   "scripts": {
